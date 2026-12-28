@@ -1,0 +1,9 @@
+[app]
+product = "Vellum"
+bundle-id = "dev.ipeddle.vellum"
+display-name = "Vellum"
+version = "0.1.0"
+build = "1"
+icon = "Icon.png"
+info-plist = "Info.plist"
+device-family = ["iphone", "ipad"]
