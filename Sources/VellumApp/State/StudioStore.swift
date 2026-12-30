@@ -32,11 +32,19 @@ final class StudioStore: ObservableObject {
     @Published var manifest: CanvasManifest?
     @Published var spec: CanvasSpec = CanvasSpec(width: 2048, height: 2048)
     @Published var layers: [LayerMetadata] = []
+    @Published var groups: [LayerGroup] = []
     @Published var activeLayerId: UUID?
+    @Published var editingMaskLayerId: UUID?
+    @Published var selectedLayerIds: Set<UUID> = []
+    @Published var soloSavedVisibility: [UUID: Bool]?
+    @Published var opacityScrubLayerId: UUID?
     @Published var layerThumbnails: [UUID: UIImage] = [:]
+    @Published var maskThumbnails: [UUID: UIImage] = [:]
     @Published var backgroundColor: RGBAColor = .white
     @Published var backgroundVisible: Bool = true
     @Published var guide: DrawingGuideSettings = DrawingGuideSettings()
+    @Published var isFloatingColorCompanion = false
+    private var thumbnailRefreshTask: Task<Void, Never>?
 
     // Tools & independent per-tool brush presets (just like Procreate!)
     @Published var activeTool: ToolMode = .paint
@@ -201,7 +209,12 @@ final class StudioStore: ObservableObject {
         self.manifest = manifest
         self.spec = manifest.spec
         self.layers = manifest.layers
+        self.groups = manifest.groups
         self.activeLayerId = manifest.layers.last?.id
+        self.editingMaskLayerId = nil
+        self.selectedLayerIds.removeAll()
+        self.soloSavedVisibility = nil
+        self.opacityScrubLayerId = nil
         self.backgroundColor = manifest.backgroundColor
         self.backgroundVisible = manifest.backgroundVisible
         self.guide = manifest.guide
@@ -219,15 +232,21 @@ final class StudioStore: ObservableObject {
         self.colorDropPendingPoint = nil
 
         var images: [UUID: Data] = [:]
+        var masks: [UUID: Data] = [:]
         for layer in manifest.layers {
             if let data = storage.loadLayerData(artworkId: manifest.id, layerId: layer.id) {
                 images[layer.id] = data
+            }
+            if layer.hasMask, let mData = storage.loadLayerMaskData(artworkId: manifest.id, layerId: layer.id) {
+                masks[layer.id] = mData
             }
         }
         engine.loadCanvas(
             spec: manifest.spec,
             layers: manifest.layers,
+            groups: manifest.groups,
             layerImages: images,
+            maskImages: masks,
             backgroundColor: manifest.backgroundColor,
             backgroundVisible: manifest.backgroundVisible
         )
@@ -265,6 +284,7 @@ final class StudioStore: ObservableObject {
         guard isManifestDirty || !dirtyLayerIds.isEmpty else { return }
 
         m.layers = layers
+        m.groups = groups
         m.backgroundColor = backgroundColor
         m.backgroundVisible = backgroundVisible
         m.guide = guide
@@ -276,6 +296,10 @@ final class StudioStore: ObservableObject {
         for lid in dirtyLayerIds {
             if let png = engine.exportLayerPNGData(layerId: lid) {
                 try? storage.saveLayerData(png, artworkId: m.id, layerId: lid)
+            }
+            if layers.first(where: { $0.id == lid })?.hasMask == true,
+               let mPng = engine.exportLayerMaskPNGData(layerId: lid) {
+                try? storage.saveLayerMaskData(mPng, artworkId: m.id, layerId: lid)
             }
         }
         storage.deleteUnusedLayerFiles(artworkId: m.id, activeLayerIds: Set(layers.map { $0.id }))
@@ -784,6 +808,11 @@ final class StudioStore: ObservableObject {
         refreshThumbnail(for: lid)
     }
 
+    func clearColorHistory() {
+        recentColors.removeAll()
+        Haptics.light(preferences.hapticsEnabled)
+    }
+
     func removeColorFromPalette(paletteId: UUID, color: RGBAColor) {
         guard let idx = palettes.firstIndex(where: { $0.id == paletteId && !$0.isBuiltIn }) else { return }
         palettes[idx].colors.removeAll { $0 == color }
@@ -1053,14 +1082,206 @@ final class StudioStore: ObservableObject {
         fillLayer(id: id)
     }
 
+    // MARK: - Layer Masks & Groups (Procreate Handbook)
+
+    func addMask(to layerId: UUID) {
+        engine.createLayerMask(layerId: layerId)
+        updateLayer(layerId) { $0.hasMask = true; $0.maskEnabled = true }
+        activeLayerId = layerId
+        editingMaskLayerId = layerId
+        if let mThumb = engine.makeMaskThumbnail(layerId: layerId) {
+            maskThumbnails[layerId] = mThumb
+        }
+        dirtyLayerIds.insert(layerId)
+        scheduleAutosave()
+        showToast(isZH: "已添加蒙版（黑隐藏/白显示）", en: "Mask Added (Black hides, White reveals)")
+    }
+
+    func deleteMask(from layerId: UUID) {
+        engine.deleteLayerMask(layerId: layerId)
+        updateLayer(layerId) { $0.hasMask = false; $0.maskEnabled = true }
+        maskThumbnails.removeValue(forKey: layerId)
+        if editingMaskLayerId == layerId { editingMaskLayerId = nil }
+        isManifestDirty = true
+        scheduleAutosave()
+        showToast(isZH: "已删除蒙版", en: "Mask Deleted")
+    }
+
+    func invertMask(on layerId: UUID) {
+        engine.invertLayerMask(layerId: layerId)
+        if let mThumb = engine.makeMaskThumbnail(layerId: layerId) {
+            maskThumbnails[layerId] = mThumb
+        }
+        dirtyLayerIds.insert(layerId)
+        scheduleAutosave()
+        showToast(isZH: "已反相蒙版", en: "Mask Inverted")
+    }
+
+    func clearMask(on layerId: UUID) {
+        engine.clearLayerMask(layerId: layerId)
+        if let mThumb = engine.makeMaskThumbnail(layerId: layerId) {
+            maskThumbnails[layerId] = mThumb
+        }
+        dirtyLayerIds.insert(layerId)
+        scheduleAutosave()
+    }
+
+    func applyMask(on layerId: UUID) {
+        if let result = engine.applyLayerMaskToLayer(layerId: layerId) {
+            undoStack.push(.layerPixels(
+                layerId: layerId, before: result.before, after: result.after,
+                dirtyRect: DirtyRect(x: 0, y: 0, width: spec.width, height: spec.height)
+            ))
+            updateUndoFlags()
+            updateLayer(layerId) { $0.hasMask = false; $0.maskEnabled = true }
+            maskThumbnails.removeValue(forKey: layerId)
+            if editingMaskLayerId == layerId { editingMaskLayerId = nil }
+            refreshThumbnail(for: layerId)
+            dirtyLayerIds.insert(layerId)
+            scheduleAutosave()
+            showToast(isZH: "已应用蒙版", en: "Mask Applied")
+        }
+    }
+
+    func combineDownIntoGroup(id: UUID) {
+        guard let idx = layers.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        let top = layers[idx]
+        let bottom = layers[idx - 1]
+        if let existingGroupId = bottom.groupId {
+            updateLayer(top.id) { $0.groupId = existingGroupId }
+        } else {
+            let group = LayerGroup(name: L10n.t("图层组 \(groups.count + 1)", "Group \(groups.count + 1)", isZH: isZH))
+            groups.append(group)
+            updateLayer(bottom.id) { $0.groupId = group.id }
+            updateLayer(top.id) { $0.groupId = group.id }
+        }
+        syncEngineMetadata()
+        isManifestDirty = true
+        scheduleAutosave()
+        showToast(isZH: "已组合为图层组", en: "Combined into Group")
+    }
+
+    func groupSelectedLayers() {
+        guard selectedLayerIds.count >= 2 else { return }
+        let group = LayerGroup(name: L10n.t("图层组 \(groups.count + 1)", "Group \(groups.count + 1)", isZH: isZH))
+        groups.append(group)
+        for i in layers.indices where selectedLayerIds.contains(layers[i].id) {
+            layers[i].groupId = group.id
+        }
+        selectedLayerIds.removeAll()
+        syncEngineMetadata()
+        isManifestDirty = true
+        scheduleAutosave()
+        showToast(isZH: "已创建图层组", en: "Group Created")
+    }
+
+    func toggleGroupExpanded(_ groupId: UUID) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupId }) else { return }
+        groups[idx].isExpanded.toggle()
+        isManifestDirty = true
+        scheduleAutosave()
+    }
+
+    func toggleGroupVisible(_ groupId: UUID) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupId }) else { return }
+        groups[idx].isVisible.toggle()
+        syncEngineMetadata()
+        isManifestDirty = true
+        scheduleAutosave()
+    }
+
+    func toggleGroupLocked(_ groupId: UUID) {
+        guard let idx = groups.firstIndex(where: { $0.id == groupId }) else { return }
+        let newLock = !groups[idx].isLocked
+        groups[idx].isLocked = newLock
+        for i in layers.indices where layers[i].groupId == groupId {
+            layers[i].isLocked = newLock
+        }
+        isManifestDirty = true
+        scheduleAutosave()
+    }
+
+    func deleteGroup(_ groupId: UUID, keepLayers: Bool = false) {
+        if keepLayers {
+            for i in layers.indices where layers[i].groupId == groupId {
+                layers[i].groupId = nil
+            }
+        } else {
+            let memberIds = layers.filter { $0.groupId == groupId }.map { $0.id }
+            for mid in memberIds where layers.count > 1 {
+                deleteLayer(id: mid)
+            }
+        }
+        groups.removeAll { $0.id == groupId }
+        syncEngineMetadata()
+        isManifestDirty = true
+        scheduleAutosave()
+    }
+
+    func flattenGroup(_ groupId: UUID) {
+        let memberIds = layers.filter { $0.groupId == groupId }.map { $0.id }
+        guard memberIds.count >= 2 else {
+            deleteGroup(groupId, keepLayers: true)
+            return
+        }
+        for mid in memberIds.dropFirst().reversed() {
+            mergeDown(id: mid)
+        }
+        if let keepId = memberIds.first {
+            updateLayer(keepId) { $0.groupId = nil }
+        }
+        groups.removeAll { $0.id == groupId }
+        syncEngineMetadata()
+        isManifestDirty = true
+        scheduleAutosave()
+        showToast(isZH: "已拼合图层组", en: "Group Flattened")
+    }
+
+    func toggleSoloLayer(id: UUID) {
+        if let saved = soloSavedVisibility {
+            // Restore all layers' visibility
+            for i in layers.indices {
+                layers[i].isVisible = saved[layers[i].id] ?? true
+            }
+            soloSavedVisibility = nil
+            showToast(isZH: "已恢复所有图层", en: "Restored All Layers")
+        } else {
+            var map: [UUID: Bool] = [:]
+            for l in layers { map[l.id] = l.isVisible }
+            soloSavedVisibility = map
+            for i in layers.indices {
+                layers[i].isVisible = (layers[i].id == id)
+            }
+            showToast(isZH: "独显当前图层", en: "Solo Layer Active")
+        }
+        syncEngineMetadata()
+        Haptics.medium(preferences.hapticsEnabled)
+    }
+
+    func setAppearance(_ pref: InterfaceAppearance) {
+        preferences.appearance = pref
+        savePreferences()
+        Haptics.selection(preferences.hapticsEnabled)
+    }
+
     // MARK: - Undo / Redo
 
     func commitStrokeUndo(_ record: UndoRecord, layerId: UUID) {
         undoStack.push(record)
         updateUndoFlags()
-        refreshThumbnail(for: layerId)
         dirtyLayerIds.insert(layerId)
-        captureTimelapseFrameIfNeeded()
+        // Debounce GPU thumbnail + timelapse so rapid consecutive handwriting strokes have ZERO pause!
+        thumbnailRefreshTask?.cancel()
+        thumbnailRefreshTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.refreshThumbnail(for: layerId)
+            if self.layers.first(where: { $0.id == layerId })?.hasMask == true,
+               let mThumb = self.engine.makeMaskThumbnail(layerId: layerId) {
+                self.maskThumbnails[layerId] = mThumb
+            }
+            self.captureTimelapseFrameIfNeeded()
+        }
         scheduleAutosave()
     }
 
@@ -1085,6 +1306,12 @@ final class StudioStore: ObservableObject {
         case let .layerPixels(layerId, before, after, _):
             engine.restoreCompressed(isRedo ? after : before, toLayerId: layerId)
             refreshThumbnail(for: layerId)
+            dirtyLayerIds.insert(layerId)
+        case let .layerMaskPixels(layerId, before, after, _):
+            engine.restoreMaskCompressed(isRedo ? after : before, toLayerId: layerId)
+            if let mThumb = engine.makeMaskThumbnail(layerId: layerId) {
+                maskThumbnails[layerId] = mThumb
+            }
             dirtyLayerIds.insert(layerId)
         case let .layerStructure(beforeLayers, afterLayers, beforeSnaps, afterSnaps, beforeActive, afterActive):
             layers = isRedo ? afterLayers : beforeLayers
@@ -1175,12 +1402,16 @@ final class StudioStore: ObservableObject {
     // MARK: - Utilities
 
     private func syncEngineMetadata() {
-        engine.updateMetadata(layers: layers, backgroundColor: backgroundColor, backgroundVisible: backgroundVisible)
+        engine.updateMetadata(layers: layers, groups: groups, backgroundColor: backgroundColor, backgroundVisible: backgroundVisible)
     }
 
     func refreshThumbnail(for layerId: UUID) {
         if let img = engine.makeThumbnail(layerId: layerId, maxSize: 96) {
             layerThumbnails[layerId] = img
+        }
+        if layers.first(where: { $0.id == layerId })?.hasMask == true,
+           let mImg = engine.makeMaskThumbnail(layerId: layerId) {
+            maskThumbnails[layerId] = mImg
         }
         refreshReferenceThumbnailIfOpen()
     }

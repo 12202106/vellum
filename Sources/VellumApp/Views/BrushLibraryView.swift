@@ -15,7 +15,7 @@ struct BrushLibraryView: View {
             HStack {
                 Text(L10n.t("画笔库", "Brush Library", isZH: isZH))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Button {
                     let copy = store.duplicateBrush(store.activeBrushPreset)
@@ -23,7 +23,7 @@ struct BrushLibraryView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                 }
             }
             .padding(.horizontal, 14)
@@ -48,10 +48,10 @@ struct BrushLibraryView: View {
                                         .font(.caption2.weight(.medium))
                                         .lineLimit(1)
                                 }
-                                .foregroundColor(selected ? .white : StudioTheme.textSecondary)
+                                .foregroundColor(selected ? StudioTheme.accent : StudioTheme.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
-                                .background(selected ? StudioTheme.accent.opacity(0.32) : Color.clear)
+                                .background(selected ? StudioTheme.accent.opacity(0.18) : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                         }
@@ -59,7 +59,7 @@ struct BrushLibraryView: View {
                     .padding(6)
                 }
                 .frame(width: 82)
-                .background(Color.black.opacity(0.22))
+                .background(StudioTheme.railSurface)
 
                 Divider().background(StudioTheme.subtleBorder)
 
@@ -74,7 +74,7 @@ struct BrushLibraryView: View {
                                 HStack(spacing: 6) {
                                     Text(isZH ? preset.zhName : preset.name)
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(.white)
+                                        .foregroundColor(isActive ? .white : StudioTheme.textPrimary)
                                         .lineLimit(1)
                                     if isModified {
                                         Circle()
@@ -99,7 +99,7 @@ struct BrushLibraryView: View {
                                             .padding(5)
                                     }
                                 }
-                                BrushStrokePreview(preset: preset, color: isActive ? .white : .white.opacity(0.84))
+                                BrushStrokePreview(preset: preset, color: isActive ? .white : StudioTheme.textPrimary.opacity(0.84))
                                     .frame(height: 30)
                             }
                             .padding(.horizontal, 12)

@@ -86,11 +86,10 @@ struct BrushStudioView: View {
             .background(StudioTheme.panelSurface.ignoresSafeArea())
             .navigationTitle(isZH ? brush.zhName : brush.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.t("取消", "Cancel", isZH: isZH)) { dismiss() }
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(StudioTheme.textSecondary)
                 }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     if let defaultPreset = BrushLibrary.preset(withId: brush.id) {
@@ -109,7 +108,6 @@ struct BrushStudioView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .onAppear {
             previewSize = max(0.25, min(0.75, brush.defaultSize))
             previewOpacity = max(0.35, brush.defaultOpacity)
@@ -138,7 +136,7 @@ struct BrushStudioView: View {
                 } label: {
                     Image(systemName: isDarkPad ? "sun.max.fill" : "moon.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(.white.opacity(0.88))
+                        .foregroundColor(StudioTheme.textPrimary)
                         .padding(6)
                         .background(StudioTheme.cardSurface)
                         .clipShape(Circle())
@@ -149,7 +147,7 @@ struct BrushStudioView: View {
                 } label: {
                     Label(L10n.t("示例", "Demo", isZH: isZH), systemImage: "scribble.variable")
                         .font(.caption2.weight(.semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(StudioTheme.cardSurface)
@@ -161,7 +159,7 @@ struct BrushStudioView: View {
                 } label: {
                     Label(L10n.t("清空", "Clear", isZH: isZH), systemImage: "trash")
                         .font(.caption2.weight(.semibold))
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(StudioTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(StudioTheme.cardSurface)
@@ -170,7 +168,7 @@ struct BrushStudioView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(Color.black.opacity(0.28))
+            .background(StudioTheme.railSurface)
 
             BrushPreviewMetalView(
                 brush: brush,
@@ -198,12 +196,12 @@ struct BrushStudioView: View {
                         .font(.caption2)
                         .foregroundColor(StudioTheme.textSecondary)
                     Slider(value: Binding(get: { Double(previewOpacity) }, set: { previewOpacity = Float($0) }), in: 0.1...1.0)
-                        .tint(.white)
+                        .tint(StudioTheme.textPrimary)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Color.black.opacity(0.28))
+            .background(StudioTheme.railSurface)
         }
     }
 
@@ -228,11 +226,11 @@ struct BrushStudioView: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
                             }
-                            .foregroundColor(active ? .white : StudioTheme.textSecondary)
+                            .foregroundColor(active ? StudioTheme.accent : StudioTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
                             .padding(.horizontal, 4)
-                            .background(active ? StudioTheme.accent.opacity(0.35) : Color.clear)
+                            .background(active ? StudioTheme.accent.opacity(0.18) : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
@@ -240,7 +238,7 @@ struct BrushStudioView: View {
                 .padding(6)
             }
             .frame(width: 82)
-            .background(Color.black.opacity(0.22))
+            .background(StudioTheme.railSurface)
 
             Divider().background(StudioTheme.subtleBorder)
 
@@ -249,7 +247,7 @@ struct BrushStudioView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(section.title(isZH: isZH))
                         .font(.title3.bold())
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .padding(.bottom, 2)
 
                     sectionContent
@@ -274,7 +272,7 @@ struct BrushStudioView: View {
                     in: 1...8
                 )
                 .font(.subheadline.weight(.medium))
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
             }
             pctSlider(L10n.t("数量抖动", "Count Jitter", isZH: isZH), $brush.stampCountJitter, 0...1.0, format: { "\(Int($0 * 100))%" })
 
@@ -316,12 +314,12 @@ struct BrushStudioView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
-                        .foregroundColor(.white)
+                        .foregroundColor(active ? .white : StudioTheme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .background(active ? StudioTheme.accent.opacity(0.65) : StudioTheme.cardSurface)
+                        .background(active ? StudioTheme.accent : StudioTheme.cardSurface)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? Color.white.opacity(0.55) : Color.clear, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? StudioTheme.accent : StudioTheme.subtleBorder, lineWidth: 1))
                     }
                 }
             }
@@ -333,13 +331,13 @@ struct BrushStudioView: View {
             groupCard {
                 Toggle(L10n.t("随笔触方向旋转", "Follow Stroke Direction", isZH: isZH), isOn: $brush.rotateWithStroke)
                     .font(.subheadline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                     .tint(StudioTheme.accent)
             }
             groupCard {
                 Toggle(L10n.t("跟随 Apple Pencil 方位角", "Azimuth (Pencil Direction)", isZH: isZH), isOn: $brush.followAzimuth)
                     .font(.subheadline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                     .tint(StudioTheme.accent)
             }
 
@@ -353,10 +351,10 @@ struct BrushStudioView: View {
                     } label: {
                         Text(isZH ? pat.labelZH : pat.labelEN)
                             .font(.caption2.weight(.semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(active ? .white : StudioTheme.textPrimary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(active ? StudioTheme.accent.opacity(0.65) : StudioTheme.cardSurface)
+                            .background(active ? StudioTheme.accent : StudioTheme.cardSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                 }
@@ -410,7 +408,7 @@ struct BrushStudioView: View {
                 HStack {
                     Text(L10n.t("压感响应曲线", "Pressure Curve", isZH: isZH))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                     Spacer()
                 }
                 PressureCurveEditor(curve: $brush.pressureCurve)
@@ -442,11 +440,11 @@ struct BrushStudioView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.t("英文名称", "Name (EN)", isZH: isZH)).font(.caption).foregroundColor(StudioTheme.textSecondary)
                     TextField("Brush Name", text: $brush.name)
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                     Divider().background(StudioTheme.subtleBorder)
                     Text(L10n.t("中文名称", "Name (ZH)", isZH: isZH)).font(.caption).foregroundColor(StudioTheme.textSecondary)
                     TextField("画笔名称", text: $brush.zhName)
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                     Divider().background(StudioTheme.subtleBorder)
                     Picker(L10n.t("分类", "Category", isZH: isZH), selection: $brush.category) {
                         ForEach(BrushCategory.allCases, id: \.self) { cat in
@@ -471,7 +469,7 @@ struct BrushStudioView: View {
                 } label: {
                     Label(L10n.t("创建副本", "Duplicate", isZH: isZH), systemImage: "plus.square.on.square")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(StudioTheme.elevatedSurface)
@@ -508,7 +506,7 @@ struct BrushStudioView: View {
             HStack {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Text(format(binding.wrappedValue))
                     .font(.caption.monospacedDigit().weight(.semibold))

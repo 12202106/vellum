@@ -52,7 +52,7 @@ private struct CompositeUniformsCPU {
     var opacity: Float
     var blendMode: Int32
     var hasClipMask: Int32
-    var pad0: Float = 0
+    var hasLayerMask: Int32
 }
 
 private struct DisplayUniformsCPU {
@@ -76,6 +76,7 @@ private struct DisplayUniformsCPU {
     var vp1: SIMD2<Float>
     var vp2: SIMD2<Float>
     var pad1: SIMD2<Float> = .zero
+    var backdropColor: SIMD4<Float>
 }
 
 private struct AdjustmentColorUniformsCPU {
@@ -132,10 +133,12 @@ final class MetalCanvasEngine {
     private var paintNormalPSO: MTLRenderPipelineState?
     private var paintAlphaLockPSO: MTLRenderPipelineState?
     private var eraserPSO: MTLRenderPipelineState?
+    private var maskStampPSO: MTLRenderPipelineState?
     private var smudgeNormalPSO: MTLRenderPipelineState?
     private var smudgeAlphaLockPSO: MTLRenderPipelineState?
     private var compositePSO: MTLRenderPipelineState?
     private var displayPSO: MTLRenderPipelineState?
+    private var downscalePSO: MTLRenderPipelineState?
     private var adjHSBPSO: MTLRenderPipelineState?
     private var adjColorPSO: MTLRenderPipelineState?
     private var adjFXPSO: MTLRenderPipelineState?
@@ -147,8 +150,14 @@ final class MetalCanvasEngine {
     // Textures
     private(set) var spec: CanvasSpec = CanvasSpec(width: 1024, height: 1024)
     private var layerTextures: [UUID: MTLTexture] = [:]
+    private var layerMaskTextures: [UUID: MTLTexture] = [:]
     private var compositeA: MTLTexture?
     private var compositeB: MTLTexture?
+    private var belowActiveTex: MTLTexture?
+    private var aboveActiveTex: MTLTexture?
+    private var preStrokeTex: MTLTexture?
+    private var predictedTempTex: MTLTexture?
+    private var thumbScratchTex: MTLTexture?
     private var scratchTex: MTLTexture?
     private var scratchTex2: MTLTexture?
     private var selectionTex: MTLTexture?
@@ -159,8 +168,10 @@ final class MetalCanvasEngine {
 
     private(set) var hasActiveSelection: Bool = false
     private(set) var selectionMaskCPU: [UInt8]?
-    private var activeStrokePreSnapshot: Data?
     private var activeStrokeLayerId: UUID?
+    private var activeStrokeEditingMask: Bool = false
+    private var activeStrokeTool: ToolMode = .paint
+    private var activeStrokeCacheValid: Bool = false
     private var activeAdjustmentBackup: Data?
     private var activeAdjustmentLayerId: UUID?
     private var activeTransformBackup: Data?
@@ -171,6 +182,7 @@ final class MetalCanvasEngine {
     private var cachedBgColor: RGBAColor = .white
     private var cachedBgVisible: Bool = true
     private var cachedLayers: [LayerMetadata] = []
+    private var cachedGroups: [LayerGroup] = []
     private var compositeDirty: Bool = true
 
     var isReady: Bool { device != nil && commandQueue != nil && displayPSO != nil }
@@ -194,10 +206,12 @@ final class MetalCanvasEngine {
                 let stampVert = library.makeFunction(name: "brushStampVertex"),
                 let paintFrag = library.makeFunction(name: "brushStampFragment"),
                 let eraseFrag = library.makeFunction(name: "eraserStampFragment"),
+                let maskFrag = library.makeFunction(name: "maskStampFragment"),
                 let smudgeFrag = library.makeFunction(name: "smudgeStampFragment"),
                 let fullVert = library.makeFunction(name: "fullscreenVertex"),
                 let compFrag = library.makeFunction(name: "layerCompositeFragment"),
                 let dispFrag = library.makeFunction(name: "canvasDisplayFragment"),
+                let thumbFrag = library.makeFunction(name: "downscaleThumbnailFragment"),
                 let hsbFrag = library.makeFunction(name: "adjustmentHSBFragment"),
                 let adjColorFrag = library.makeFunction(name: "adjustmentColorPipelineFragment"),
                 let adjFXFrag = library.makeFunction(name: "adjustmentFXFragment"),
@@ -213,11 +227,13 @@ final class MetalCanvasEngine {
             paintNormalPSO = try makeStampPSO(device, vert: stampVert, frag: paintFrag, mode: .normal)
             paintAlphaLockPSO = try makeStampPSO(device, vert: stampVert, frag: paintFrag, mode: .alphaLock)
             eraserPSO = try makeStampPSO(device, vert: stampVert, frag: eraseFrag, mode: .erase)
+            maskStampPSO = try makeStampPSO(device, vert: stampVert, frag: maskFrag, mode: .normal)
             smudgeNormalPSO = try makeStampPSO(device, vert: stampVert, frag: smudgeFrag, mode: .normal)
             smudgeAlphaLockPSO = try makeStampPSO(device, vert: stampVert, frag: smudgeFrag, mode: .alphaLock)
 
             compositePSO = try makeSimplePSO(device, vert: fullVert, frag: compFrag, format: .bgra8Unorm)
             displayPSO = try makeSimplePSO(device, vert: fullVert, frag: dispFrag, format: .bgra8Unorm)
+            downscalePSO = try makeSimplePSO(device, vert: fullVert, frag: thumbFrag, format: .bgra8Unorm)
             adjHSBPSO = try makeSimplePSO(device, vert: fullVert, frag: hsbFrag, format: .bgra8Unorm)
             adjColorPSO = try makeSimplePSO(device, vert: fullVert, frag: adjColorFrag, format: .bgra8Unorm)
             adjFXPSO = try makeSimplePSO(device, vert: fullVert, frag: adjFXFrag, format: .bgra8Unorm)
@@ -334,17 +350,26 @@ final class MetalCanvasEngine {
     func loadCanvas(
         spec: CanvasSpec,
         layers: [LayerMetadata],
+        groups: [LayerGroup] = [],
         layerImages: [UUID: Data],
+        maskImages: [UUID: Data] = [:],
         backgroundColor: RGBAColor,
         backgroundVisible: Bool
     ) {
         self.spec = spec
         self.cachedLayers = layers
+        self.cachedGroups = groups
         self.cachedBgColor = backgroundColor
         self.cachedBgVisible = backgroundVisible
         self.layerTextures.removeAll()
+        self.layerMaskTextures.removeAll()
         self.compositeA = makeTexture(width: spec.width, height: spec.height)
         self.compositeB = makeTexture(width: spec.width, height: spec.height)
+        self.belowActiveTex = makeTexture(width: spec.width, height: spec.height)
+        self.aboveActiveTex = makeTexture(width: spec.width, height: spec.height)
+        self.preStrokeTex = makeTexture(width: spec.width, height: spec.height)
+        self.predictedTempTex = makeTexture(width: spec.width, height: spec.height)
+        self.thumbScratchTex = makeTexture(width: 128, height: 128)
         self.scratchTex = makeTexture(width: spec.width, height: spec.height)
         self.scratchTex2 = makeTexture(width: spec.width, height: spec.height)
         self.selectionTex = makeTexture(width: spec.width, height: spec.height, format: .r8Unorm)
@@ -353,6 +378,7 @@ final class MetalCanvasEngine {
         self.gradientLUTTex = makeLUTTexture()
         self.hasActiveSelection = false
         self.selectionMaskCPU = nil
+        self.activeStrokeCacheValid = false
         self.lastCompositeTex = compositeA
 
         for layer in layers {
@@ -361,19 +387,101 @@ final class MetalCanvasEngine {
                 uploadImage(img, into: tex)
             }
             layerTextures[layer.id] = tex
+            if layer.hasMask, let maskTex = makeWhiteMaskTexture(width: spec.width, height: spec.height) {
+                if let mPng = maskImages[layer.id], let mImg = UIImage(data: mPng) {
+                    uploadImage(mImg, into: maskTex)
+                }
+                layerMaskTextures[layer.id] = maskTex
+            }
         }
         compositeDirty = true
     }
 
-    func updateMetadata(layers: [LayerMetadata], backgroundColor: RGBAColor, backgroundVisible: Bool) {
+    func updateMetadata(layers: [LayerMetadata], groups: [LayerGroup] = [], backgroundColor: RGBAColor, backgroundVisible: Bool) {
         self.cachedLayers = layers
+        self.cachedGroups = groups
         self.cachedBgColor = backgroundColor
         self.cachedBgVisible = backgroundVisible
+        self.activeStrokeCacheValid = false
         compositeDirty = true
     }
 
     func markCompositeDirty() {
         compositeDirty = true
+    }
+
+    private func makeWhiteMaskTexture(width: Int, height: Int) -> MTLTexture? {
+        guard let tex = makeTexture(width: width, height: height) else { return nil }
+        let white = [UInt8](repeating: 255, count: width * height * 4)
+        writeBGRAPremultiplied(white, to: tex)
+        return tex
+    }
+
+    func createLayerMask(layerId: UUID) {
+        if let mask = makeWhiteMaskTexture(width: spec.width, height: spec.height) {
+            layerMaskTextures[layerId] = mask
+            activeStrokeCacheValid = false
+            compositeDirty = true
+        }
+    }
+
+    func deleteLayerMask(layerId: UUID) {
+        layerMaskTextures.removeValue(forKey: layerId)
+        activeStrokeCacheValid = false
+        compositeDirty = true
+    }
+
+    func invertLayerMask(layerId: UUID) {
+        guard let maskTex = layerMaskTextures[layerId] else { return }
+        var bgra = readBGRAPremultiplied(from: maskTex)
+        let count = spec.width * spec.height
+        for i in 0..<count {
+            let v = 255 &- bgra[i * 4]
+            bgra[i * 4] = v; bgra[i * 4 + 1] = v; bgra[i * 4 + 2] = v; bgra[i * 4 + 3] = 255
+        }
+        writeBGRAPremultiplied(bgra, to: maskTex)
+        compositeDirty = true
+    }
+
+    func clearLayerMask(layerId: UUID) {
+        guard let maskTex = layerMaskTextures[layerId] else { return }
+        let white = [UInt8](repeating: 255, count: spec.width * spec.height * 4)
+        writeBGRAPremultiplied(white, to: maskTex)
+        compositeDirty = true
+    }
+
+    func applyLayerMaskToLayer(layerId: UUID) -> (before: Data, after: Data)? {
+        guard let layerTex = layerTextures[layerId],
+              let maskTex = layerMaskTextures[layerId],
+              let before = snapshotCompressed(layerId: layerId) else { return nil }
+        var layerBGRA = readBGRAPremultiplied(from: layerTex)
+        let maskBGRA = readBGRAPremultiplied(from: maskTex)
+        let count = spec.width * spec.height
+        for i in 0..<count {
+            let m = Float(maskBGRA[i * 4]) / 255.0
+            let idx = i * 4
+            layerBGRA[idx] = UInt8(Float(layerBGRA[idx]) * m)
+            layerBGRA[idx + 1] = UInt8(Float(layerBGRA[idx + 1]) * m)
+            layerBGRA[idx + 2] = UInt8(Float(layerBGRA[idx + 2]) * m)
+            layerBGRA[idx + 3] = UInt8(Float(layerBGRA[idx + 3]) * m)
+        }
+        writeBGRAPremultiplied(layerBGRA, to: layerTex)
+        layerMaskTextures.removeValue(forKey: layerId)
+        activeStrokeCacheValid = false
+        compositeDirty = true
+        guard let after = snapshotCompressed(layerId: layerId) else { return nil }
+        return (before, after)
+    }
+
+    func exportLayerMaskPNGData(layerId: UUID) -> Data? {
+        guard let maskTex = layerMaskTextures[layerId] else { return nil }
+        let bgra = readBGRAPremultiplied(from: maskTex)
+        return makeUIImage(fromBGRA: bgra, width: maskTex.width, height: maskTex.height)?.pngData()
+    }
+
+    func makeMaskThumbnail(layerId: UUID) -> UIImage? {
+        guard let maskTex = layerMaskTextures[layerId] else { return nil }
+        return makeFastGPUThumbnail(from: maskTex)
     }
 
     func ensureLayerTexture(id: UUID) -> MTLTexture? {
@@ -523,33 +631,61 @@ final class MetalCanvasEngine {
         return (before, after)
     }
 
-    // MARK: - Live Stroke Rendering
+    // MARK: - Zero-Stall 120Hz Live Stroke Rendering
 
-    func beginStroke(layerId: UUID, tool: ToolMode) {
+    func beginStroke(layerId: UUID, tool: ToolMode, editingMask: Bool = false) {
         activeStrokeLayerId = layerId
-        activeStrokePreSnapshot = snapshotCompressed(layerId: layerId)
-        if tool == .smudge, let layerTex = layerTextures[layerId], let scratch = scratchTex {
-            blitCopy(from: layerTex, to: scratch)
+        activeStrokeEditingMask = editingMask
+        activeStrokeTool = tool
+        let targetTex = editingMask ? layerMaskTextures[layerId] : layerTextures[layerId]
+        guard let target = targetTex, let queue = commandQueue, let cb = queue.makeCommandBuffer() else { return }
+
+        // Non-blocking GPU blit (< 0.05ms) into preStrokeTex (zero CPU stall!)
+        if let pre = preStrokeTex, let blit = cb.makeBlitCommandEncoder() {
+            blit.copy(
+                from: target, sourceSlice: 0, sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                to: pre, destinationSlice: 0, destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+            if tool == .smudge, let scratch = scratchTex {
+                blit.copy(
+                    from: target, sourceSlice: 0, sourceLevel: 0,
+                    sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                    sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                    to: scratch, destinationSlice: 0, destinationLevel: 0,
+                    destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                )
+            }
+            blit.endEncoding()
         }
+        // Build 3-layer cache (belowActive / aboveActive) in the SAME non-blocking command buffer!
+        encodeThreeLayerCache(cb: cb, activeLayerId: layerId)
+        cb.commit()
     }
 
-    func renderStamps(_ stamps: [BrushStamp], tool: ToolMode, layerId: UUID, alphaLock: Bool) {
+    func renderStamps(_ stamps: [BrushStamp], tool: ToolMode, layerId: UUID, alphaLock: Bool, editingMask: Bool = false) {
         guard !stamps.isEmpty,
               let device,
               let queue = commandQueue,
-              let targetTex = layerTextures[layerId],
+              let targetTex = editingMask ? layerMaskTextures[layerId] : layerTextures[layerId],
               let selTex = selectionTex else { return }
 
         let pso: MTLRenderPipelineState?
-        switch tool {
-        case .paint:
-            pso = alphaLock ? paintAlphaLockPSO : paintNormalPSO
-        case .erase:
-            pso = eraserPSO
-        case .smudge:
-            pso = alphaLock ? smudgeAlphaLockPSO : smudgeNormalPSO
-        default:
-            pso = nil
+        if editingMask {
+            pso = maskStampPSO
+        } else {
+            switch tool {
+            case .paint:
+                pso = alphaLock ? paintAlphaLockPSO : paintNormalPSO
+            case .erase:
+                pso = eraserPSO
+            case .smudge:
+                pso = alphaLock ? smudgeAlphaLockPSO : smudgeNormalPSO
+            default:
+                pso = nil
+            }
         }
         guard let pipeline = pso else { return }
 
@@ -574,15 +710,14 @@ final class MetalCanvasEngine {
             enc.setVertexBytes(&canvasSize, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
             enc.setVertexBytes(&selEnabled, length: MemoryLayout<Float>.stride, index: 2)
             enc.setFragmentTexture(selTex, index: 0)
-            if tool == .smudge, let scratch = scratchTex {
+            if tool == .smudge && !editingMask, let scratch = scratchTex {
                 enc.setFragmentTexture(scratch, index: 1)
             }
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuStamps.count)
             enc.endEncoding()
         }
 
-        // For Smudge, refresh scratch copy so subsequent movement continues smearing pigment smoothly
-        if tool == .smudge, let scratch = scratchTex, let blit = cb.makeBlitCommandEncoder() {
+        if tool == .smudge && !editingMask, let scratch = scratchTex, let blit = cb.makeBlitCommandEncoder() {
             blit.copy(
                 from: targetTex, sourceSlice: 0, sourceLevel: 0,
                 sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
@@ -593,33 +728,49 @@ final class MetalCanvasEngine {
             blit.endEncoding()
         }
 
+        // ZERO waitUntilCompleted() — GPU renders at full 120Hz pipelined speed!
         cb.commit()
-        cb.waitUntilCompleted()
         compositeDirty = true
     }
 
     func endStroke(layerId: UUID) -> UndoRecord? {
-        guard let before = activeStrokePreSnapshot, activeStrokeLayerId == layerId else {
-            activeStrokePreSnapshot = nil
+        defer {
             activeStrokeLayerId = nil
-            return nil
+            activeStrokeEditingMask = false
+            activeStrokeCacheValid = false
         }
-        let after = snapshotCompressed(layerId: layerId) ?? Data()
-        activeStrokePreSnapshot = nil
-        activeStrokeLayerId = nil
-        return .layerPixels(
-            layerId: layerId,
-            before: before,
-            after: after,
-            dirtyRect: DirtyRect(x: 0, y: 0, width: spec.width, height: spec.height)
-        )
+        guard activeStrokeLayerId == layerId, let pre = preStrokeTex else { return nil }
+        let targetTex = activeStrokeEditingMask ? layerMaskTextures[layerId] : layerTextures[layerId]
+        guard let target = targetTex else { return nil }
+
+        // Ensure GPU finishes before reading undo snapshot bytes
+        let beforeBytes = readBGRAPremultiplied(from: pre)
+        let afterBytes = readBGRAPremultiplied(from: target)
+        let before = compressData(beforeBytes) ?? Data()
+        let after = compressData(afterBytes) ?? Data()
+        let rect = DirtyRect(x: 0, y: 0, width: spec.width, height: spec.height)
+        if activeStrokeEditingMask {
+            return .layerMaskPixels(layerId: layerId, before: before, after: after, dirtyRect: rect)
+        }
+        return .layerPixels(layerId: layerId, before: before, after: after, dirtyRect: rect)
+    }
+
+    func restoreMaskCompressed(_ data: Data, toLayerId layerId: UUID) {
+        guard let tex = layerMaskTextures[layerId] ?? makeWhiteMaskTexture(width: spec.width, height: spec.height),
+              let raw = decompressData(data) else { return }
+        layerMaskTextures[layerId] = tex
+        writeBGRAPremultiplied(raw, to: tex)
+        activeStrokeCacheValid = false
+        compositeDirty = true
     }
 
     /// Replaces the in-progress raw stroke with a snapped QuickShape rendered with the active brush.
     func replaceActiveStrokeWithQuickShape(stamps: [BrushStamp], layerId: UUID, alphaLock: Bool) {
-        guard let pre = activeStrokePreSnapshot, activeStrokeLayerId == layerId else { return }
-        restoreCompressed(pre, toLayerId: layerId)
-        renderStamps(stamps, tool: .paint, layerId: layerId, alphaLock: alphaLock)
+        guard activeStrokeLayerId == layerId,
+              let pre = preStrokeTex,
+              let target = activeStrokeEditingMask ? layerMaskTextures[layerId] : layerTextures[layerId] else { return }
+        blitCopy(from: pre, to: target)
+        renderStamps(stamps, tool: .paint, layerId: layerId, alphaLock: alphaLock, editingMask: activeStrokeEditingMask)
     }
 
     // MARK: - ColorDrop Flood Fill & Eyedropper
@@ -890,7 +1041,6 @@ final class MetalCanvasEngine {
             blit.endEncoding()
         }
         cb.commit()
-        cb.waitUntilCompleted()
         compositeDirty = true
     }
 
@@ -1337,24 +1487,116 @@ final class MetalCanvasEngine {
         }
     }
 
-    // MARK: - Frame Compositing & Display
+    // MARK: - Single-CommandBuffer Zero-Stall Frame Rendering
 
     func renderFrame(
         to drawable: CAMetalDrawable,
         viewportSize: CGSize,
         transform: CanvasViewportTransform,
         guides: DrawingGuideSettings,
-        time: Float
+        time: Float,
+        backdropColor: SIMD4<Float> = SIMD4<Float>(0.11, 0.11, 0.13, 1.0),
+        predictedStamps: [BrushStamp] = []
     ) {
         guard let queue = commandQueue,
               let dispPSO = displayPSO,
-              let compTex = ensureCompositeReady() else { return }
+              let compPSO = compositePSO,
+              let cb = queue.makeCommandBuffer() else { return }
 
-        guard let cb = queue.makeCommandBuffer() else { return }
+        let compTex: MTLTexture?
+        if activeStrokeCacheValid,
+           let activeId = activeStrokeLayerId,
+           let below = belowActiveTex,
+           let above = aboveActiveTex,
+           let dstA = compositeA,
+           let dstB = compositeB,
+           let activeMeta = cachedLayers.first(where: { $0.id == activeId }),
+           let activeTex = layerTextures[activeId] {
+            // Fast O(1) 3-layer composite during active stroke!
+            var layerToDraw = activeTex
+            if !predictedStamps.isEmpty && !activeStrokeEditingMask && activeStrokeTool == .paint,
+               let predTex = predictedTempTex,
+               let device = device,
+               let pso = activeMeta.isAlphaLocked ? paintAlphaLockPSO : paintNormalPSO,
+               let selTex = selectionTex {
+                if let blit = cb.makeBlitCommandEncoder() {
+                    blit.copy(
+                        from: activeTex, sourceSlice: 0, sourceLevel: 0,
+                        sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                        sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                        to: predTex, destinationSlice: 0, destinationLevel: 0,
+                        destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+                    )
+                    blit.endEncoding()
+                }
+                let gpuStamps = predictedStamps.map { $0.gpu }
+                let byteLen = gpuStamps.count * MemoryLayout<BrushStampGPU>.stride
+                if let buffer = gpuStamps.withUnsafeBytes({ raw -> MTLBuffer? in
+                    guard let ptr = raw.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: ptr, length: byteLen, options: .storageModeShared)
+                }) {
+                    let pRPD = MTLRenderPassDescriptor()
+                    pRPD.colorAttachments[0].texture = predTex
+                    pRPD.colorAttachments[0].loadAction = .load
+                    pRPD.colorAttachments[0].storeAction = .store
+                    if let enc = cb.makeRenderCommandEncoder(descriptor: pRPD) {
+                        enc.setRenderPipelineState(pso)
+                        var cs = SIMD2<Float>(Float(spec.width), Float(spec.height))
+                        var selE: Float = hasActiveSelection ? 1.0 : 0.0
+                        enc.setVertexBuffer(buffer, offset: 0, index: 0)
+                        enc.setVertexBytes(&cs, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
+                        enc.setVertexBytes(&selE, length: MemoryLayout<Float>.stride, index: 2)
+                        enc.setFragmentTexture(selTex, index: 0)
+                        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuStamps.count)
+                        enc.endEncoding()
+                    }
+                }
+                layerToDraw = predTex
+            }
+
+            let maskTex = (activeMeta.hasMask && activeMeta.maskEnabled) ? layerMaskTextures[activeMeta.id] : nil
+            let effOpacity = effectiveLayerOpacity(activeMeta)
+            if activeMeta.isVisible {
+                encodeCompositePass(
+                    cb: cb, pso: compPSO,
+                    base: below, top: layerToDraw, clipMask: nil, layerMask: maskTex, dst: dstA,
+                    opacity: effOpacity, blendMode: activeMeta.blendMode.rawValue
+                )
+            } else {
+                if let blit = cb.makeBlitCommandEncoder() {
+                    blit.copy(from: below, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                              sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                              to: dstA, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                    blit.endEncoding()
+                }
+            }
+            encodeCompositePass(
+                cb: cb, pso: compPSO,
+                base: dstA, top: above, clipMask: nil, layerMask: nil, dst: dstB,
+                opacity: 1.0, blendMode: BlendMode.normal.rawValue
+            )
+            compTex = dstB
+            lastCompositeTex = dstB
+            compositeDirty = false
+        } else if compositeDirty {
+            compTex = encodeFullComposite(cb: cb)
+            lastCompositeTex = compTex
+            compositeDirty = false
+        } else {
+            compTex = lastCompositeTex
+        }
+
+        guard let finalComp = compTex else {
+            cb.commit()
+            return
+        }
+
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = drawable.texture
         rpd.colorAttachments[0].loadAction = .clear
-        rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0.11, green: 0.11, blue: 0.13, alpha: 1.0)
+        rpd.colorAttachments[0].clearColor = MTLClearColor(
+            red: Double(backdropColor.x), green: Double(backdropColor.y), blue: Double(backdropColor.z), alpha: 1.0
+        )
         rpd.colorAttachments[0].storeAction = .store
 
         var u = DisplayUniformsCPU(
@@ -1375,13 +1617,14 @@ final class MetalCanvasEngine {
             bgColor: SIMD4<Float>(cachedBgColor.r, cachedBgColor.g, cachedBgColor.b, cachedBgColor.a),
             bgVisible: cachedBgVisible ? 1 : 0,
             vp1: SIMD2<Float>(guides.vanishingPoint1X, guides.vanishingPoint1Y),
-            vp2: SIMD2<Float>(guides.vanishingPoint2X, guides.vanishingPoint2Y)
+            vp2: SIMD2<Float>(guides.vanishingPoint2X, guides.vanishingPoint2Y),
+            backdropColor: backdropColor
         )
 
         if let enc = cb.makeRenderCommandEncoder(descriptor: rpd) {
             enc.setRenderPipelineState(dispPSO)
-            enc.setFragmentTexture(compTex, index: 0)
-            enc.setFragmentTexture(selectionTex ?? compTex, index: 1)
+            enc.setFragmentTexture(finalComp, index: 0)
+            enc.setFragmentTexture(selectionTex ?? finalComp, index: 1)
             enc.setFragmentBytes(&u, length: MemoryLayout<DisplayUniformsCPU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
@@ -1391,21 +1634,100 @@ final class MetalCanvasEngine {
         cb.commit()
     }
 
-    private func ensureCompositeReady() -> MTLTexture? {
-        if compositeDirty {
-            rebuildCompositeSync()
+    private func effectiveLayerOpacity(_ meta: LayerMetadata) -> Float {
+        guard let gid = meta.groupId, let grp = cachedGroups.first(where: { $0.id == gid }) else {
+            return meta.opacity
         }
-        return lastCompositeTex
+        return grp.isVisible ? (meta.opacity * grp.opacity) : 0.0
     }
 
-    private func rebuildCompositeSync() {
-        guard let queue = commandQueue,
-              let pso = compositePSO,
-              let texA = compositeA,
-              let texB = compositeB,
-              let cb = queue.makeCommandBuffer() else { return }
+    private func isLayerEffectivelyVisible(_ meta: LayerMetadata) -> Bool {
+        guard meta.isVisible else { return false }
+        if let gid = meta.groupId, let grp = cachedGroups.first(where: { $0.id == gid }) {
+            return grp.isVisible
+        }
+        return true
+    }
 
-        // Clear texA as empty transparent base
+    private func encodeThreeLayerCache(cb: MTLCommandBuffer, activeLayerId: UUID) {
+        guard let pso = compositePSO,
+              let below = belowActiveTex,
+              let above = aboveActiveTex,
+              let tmp = compositeA,
+              let activeIdx = cachedLayers.firstIndex(where: { $0.id == activeLayerId }) else {
+            activeStrokeCacheValid = false
+            return
+        }
+        // Only use 3-layer cache if no clipping mask depends on active layer (keeps clipping exact!)
+        let hasClipOnActive = cachedLayers.dropFirst(activeIdx + 1).contains { $0.isClippingMask }
+        if cachedLayers[activeIdx].isClippingMask || hasClipOnActive {
+            activeStrokeCacheValid = false
+            return
+        }
+
+        // Clear below and above
+        for t in [below, above] {
+            let clr = MTLRenderPassDescriptor()
+            clr.colorAttachments[0].texture = t
+            clr.colorAttachments[0].loadAction = .clear
+            clr.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            clr.colorAttachments[0].storeAction = .store
+            if let enc = cb.makeRenderCommandEncoder(descriptor: clr) { enc.endEncoding() }
+        }
+
+        var src = below
+        var dst = tmp
+        var lastNonClip: MTLTexture?
+        if activeIdx > 0 {
+            for meta in cachedLayers[0..<activeIdx] {
+                if !meta.isClippingMask { lastNonClip = layerTextures[meta.id] }
+                guard isLayerEffectivelyVisible(meta), let topTex = layerTextures[meta.id] else { continue }
+                let clipMask = meta.isClippingMask ? lastNonClip : nil
+                let lMask = (meta.hasMask && meta.maskEnabled) ? layerMaskTextures[meta.id] : nil
+                encodeCompositePass(
+                    cb: cb, pso: pso, base: src, top: topTex, clipMask: clipMask, layerMask: lMask, dst: dst,
+                    opacity: effectiveLayerOpacity(meta), blendMode: meta.blendMode.rawValue
+                )
+                swap(&src, &dst)
+            }
+            if src !== below, let blit = cb.makeBlitCommandEncoder() {
+                blit.copy(from: src, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                          sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                          to: below, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                blit.endEncoding()
+            }
+        }
+
+        src = above
+        dst = tmp
+        lastNonClip = nil
+        if activeIdx + 1 < cachedLayers.count {
+            for meta in cachedLayers[(activeIdx + 1)...] {
+                if !meta.isClippingMask { lastNonClip = layerTextures[meta.id] }
+                guard isLayerEffectivelyVisible(meta), let topTex = layerTextures[meta.id] else { continue }
+                let clipMask = meta.isClippingMask ? lastNonClip : nil
+                let lMask = (meta.hasMask && meta.maskEnabled) ? layerMaskTextures[meta.id] : nil
+                encodeCompositePass(
+                    cb: cb, pso: pso, base: src, top: topTex, clipMask: clipMask, layerMask: lMask, dst: dst,
+                    opacity: effectiveLayerOpacity(meta), blendMode: meta.blendMode.rawValue
+                )
+                swap(&src, &dst)
+            }
+            if src !== above, let blit = cb.makeBlitCommandEncoder() {
+                blit.copy(from: src, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                          sourceSize: MTLSize(width: spec.width, height: spec.height, depth: 1),
+                          to: above, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                blit.endEncoding()
+            }
+        }
+        activeStrokeCacheValid = true
+    }
+
+    private func encodeFullComposite(cb: MTLCommandBuffer) -> MTLTexture? {
+        guard let pso = compositePSO,
+              let texA = compositeA,
+              let texB = compositeB else { return nil }
+
         let clearPass = MTLRenderPassDescriptor()
         clearPass.colorAttachments[0].texture = texA
         clearPass.colorAttachments[0].loadAction = .clear
@@ -1423,20 +1745,32 @@ final class MetalCanvasEngine {
             if !meta.isClippingMask {
                 lastNonClippingTex = layerTextures[meta.id]
             }
-            guard meta.isVisible, let topTex = layerTextures[meta.id] else { continue }
+            guard isLayerEffectivelyVisible(meta), let topTex = layerTextures[meta.id] else { continue }
             let clipMask = meta.isClippingMask ? lastNonClippingTex : nil
+            let layerMask = (meta.hasMask && meta.maskEnabled) ? layerMaskTextures[meta.id] : nil
             encodeCompositePass(
                 cb: cb, pso: pso,
-                base: src, top: topTex, clipMask: clipMask, dst: dst,
-                opacity: meta.opacity,
+                base: src, top: topTex, clipMask: clipMask, layerMask: layerMask, dst: dst,
+                opacity: effectiveLayerOpacity(meta),
                 blendMode: meta.blendMode.rawValue
             )
             swap(&src, &dst)
         }
+        return src
+    }
 
+    private func ensureCompositeReady() -> MTLTexture? {
+        if compositeDirty {
+            rebuildCompositeSync()
+        }
+        return lastCompositeTex
+    }
+
+    private func rebuildCompositeSync() {
+        guard let queue = commandQueue, let cb = queue.makeCommandBuffer() else { return }
+        lastCompositeTex = encodeFullComposite(cb: cb)
         cb.commit()
         cb.waitUntilCompleted()
-        lastCompositeTex = src
         compositeDirty = false
     }
 
@@ -1446,6 +1780,7 @@ final class MetalCanvasEngine {
         base: MTLTexture,
         top: MTLTexture,
         clipMask: MTLTexture?,
+        layerMask: MTLTexture? = nil,
         dst: MTLTexture,
         opacity: Float,
         blendMode: Int32
@@ -1457,13 +1792,15 @@ final class MetalCanvasEngine {
         var u = CompositeUniformsCPU(
             opacity: opacity,
             blendMode: blendMode,
-            hasClipMask: clipMask != nil ? 1 : 0
+            hasClipMask: clipMask != nil ? 1 : 0,
+            hasLayerMask: layerMask != nil ? 1 : 0
         )
         if let enc = cb.makeRenderCommandEncoder(descriptor: rpd) {
             enc.setRenderPipelineState(pso)
             enc.setFragmentTexture(base, index: 0)
             enc.setFragmentTexture(top, index: 1)
             enc.setFragmentTexture(clipMask ?? top, index: 2)
+            enc.setFragmentTexture(layerMask ?? top, index: 3)
             enc.setFragmentBytes(&u, length: MemoryLayout<CompositeUniformsCPU>.stride, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
@@ -1639,9 +1976,29 @@ final class MetalCanvasEngine {
 
     func makeThumbnail(layerId: UUID, maxSize: CGFloat = 96) -> UIImage? {
         guard let tex = layerTextures[layerId] else { return nil }
-        let bgra = readBGRAPremultiplied(from: tex)
-        guard let full = makeUIImage(fromBGRA: bgra, width: tex.width, height: tex.height) else { return nil }
-        return resizeImage(full, maxDimension: maxSize)
+        return makeFastGPUThumbnail(from: tex)
+    }
+
+    /// Ultra-fast 1-pass GPU downscale into 128×128 texture (~64 KB readback instead of 16 MB).
+    private func makeFastGPUThumbnail(from srcTex: MTLTexture) -> UIImage? {
+        guard let queue = commandQueue,
+              let pso = downscalePSO,
+              let dst = thumbScratchTex,
+              let cb = queue.makeCommandBuffer() else { return nil }
+        let rpd = MTLRenderPassDescriptor()
+        rpd.colorAttachments[0].texture = dst
+        rpd.colorAttachments[0].loadAction = .dontCare
+        rpd.colorAttachments[0].storeAction = .store
+        if let enc = cb.makeRenderCommandEncoder(descriptor: rpd) {
+            enc.setRenderPipelineState(pso)
+            enc.setFragmentTexture(srcTex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+        }
+        cb.commit()
+        cb.waitUntilCompleted()
+        let bgra = readBGRAPremultiplied(from: dst)
+        return makeUIImage(fromBGRA: bgra, width: dst.width, height: dst.height)
     }
 
     func makeCanvasThumbnail(maxDimension: CGFloat = 512) -> UIImage? {

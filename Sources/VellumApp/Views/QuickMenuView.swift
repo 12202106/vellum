@@ -27,7 +27,7 @@ struct QuickMenuView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.title3.weight(.bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .frame(width: 50, height: 50)
                         .studioGlassCircle()
                 }
@@ -42,10 +42,10 @@ struct QuickMenuView: View {
                         VStack(spacing: 4) {
                             Image(systemName: action.icon)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(StudioTheme.textPrimary)
                             Text(action.title(isZH: isZH))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.92))
+                                .foregroundColor(StudioTheme.textPrimary.opacity(0.92))
                                 .lineLimit(1)
                         }
                         .frame(width: 82, height: 58)

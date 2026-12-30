@@ -17,7 +17,7 @@ struct ActionsPopoverView: View {
             HStack {
                 Text(L10n.t("操作", "Actions", isZH: isZH))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -103,7 +103,7 @@ struct ActionsPopoverView: View {
                     .foregroundColor(StudioTheme.accent)
                     .frame(width: 24)
                 Text(L10n.t("绘图指引", "Drawing Guide", isZH: isZH))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { store.guide.isEnabled },
@@ -132,7 +132,7 @@ struct ActionsPopoverView: View {
                     .foregroundColor(StudioTheme.accent)
                     .frame(width: 24)
                 Text(L10n.t("参考浮窗", "Reference Window", isZH: isZH))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Toggle("", isOn: $store.isShowingReferenceWindow)
                     .labelsHidden()
@@ -157,7 +157,7 @@ struct ActionsPopoverView: View {
                     .foregroundColor(StudioTheme.textSecondary)
                 Text("\(store.spec.width) × \(store.spec.height) px · \(store.spec.dpi) DPI")
                     .font(.subheadline.monospacedDigit())
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Text("\(L10n.t("图层", "Layers", isZH: isZH)): \(store.layers.count) / \(store.spec.maxRecommendedLayers)")
                     .font(.caption)
                     .foregroundColor(StudioTheme.textSecondary)
@@ -216,7 +216,7 @@ struct ActionsPopoverView: View {
                     .foregroundColor(.red)
                     .frame(width: 24)
                 Text(L10n.t("缩时回放录制", "Time-Lapse Recording", isZH: isZH))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { store.preferences.recordTimelapse },
@@ -250,9 +250,40 @@ struct ActionsPopoverView: View {
                        Binding(get: { store.preferences.hapticsEnabled },
                                set: { store.preferences.hapticsEnabled = $0; store.savePreferences() }))
 
+            // Interface Appearance (Light / Dark / System — Procreate Light Interface!)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .foregroundColor(StudioTheme.accent)
+                        .frame(width: 24)
+                    Text(L10n.t("界面外观", "Appearance", isZH: isZH))
+                        .font(.subheadline)
+                        .foregroundColor(StudioTheme.textPrimary)
+                }
+                HStack(spacing: 6) {
+                    ForEach(InterfaceAppearance.allCases, id: \.self) { app in
+                        let sel = store.preferences.appearance == app
+                        Button {
+                            store.setAppearance(app)
+                        } label: {
+                            Text(app.title(isZH: isZH))
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(sel ? .white : StudioTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(sel ? StudioTheme.accent : StudioTheme.elevatedSurface)
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(StudioTheme.cardSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
             HStack {
                 Text(L10n.t("语言", "Language", isZH: isZH))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Picker("", selection: Binding(
                     get: { store.preferences.language },
@@ -277,7 +308,7 @@ struct ActionsPopoverView: View {
                 .frame(width: 24)
             Text(title)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
             Spacer()
             Toggle("", isOn: binding)
                 .labelsHidden()
@@ -296,7 +327,7 @@ struct ActionsPopoverView: View {
                     .frame(width: 24)
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption)
@@ -326,7 +357,7 @@ struct DrawingGuideEditorBar: View {
             HStack {
                 Text(L10n.t("绘图指引与对称", "Drawing Guide & Symmetry", isZH: isZH))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Button(L10n.t("完成", "Done", isZH: isZH)) {
                     store.activePopover = .none
@@ -347,10 +378,10 @@ struct DrawingGuideEditorBar: View {
                         } label: {
                             Text(isZH ? t.titleZH : t.titleEN)
                                 .font(.caption.weight(.semibold))
-                                .foregroundColor(selected ? .black : .white)
+                                .foregroundColor(selected ? .white : StudioTheme.textPrimary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(selected ? Color.white : StudioTheme.cardSurface)
+                                .background(selected ? StudioTheme.accent : StudioTheme.cardSurface)
                                 .clipShape(Capsule())
                         }
                     }
@@ -363,7 +394,7 @@ struct DrawingGuideEditorBar: View {
                     set: { var g = store.guide; g.assistedDrawing = $0; store.updateGuide(g) }
                 ))
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
                 .tint(StudioTheme.accent)
 
                 HStack {
@@ -377,7 +408,7 @@ struct DrawingGuideEditorBar: View {
                     .tint(StudioTheme.accent)
                     Text("\(Int(store.guide.gridSize)) px")
                         .font(.caption.monospacedDigit())
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .frame(width: 48)
                 }
             } else if store.guide.type == .radialSymmetry {
@@ -390,14 +421,14 @@ struct DrawingGuideEditorBar: View {
                     in: 3...16
                 )
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
             } else if store.guide.type == .perspective1Pt || store.guide.type == .perspective2Pt {
                 Toggle(L10n.t("辅助绘图（吸附透视线）", "Assisted Drawing (Perspective Snap)", isZH: isZH), isOn: Binding(
                     get: { store.guide.assistedDrawing },
                     set: { var g = store.guide; g.assistedDrawing = $0; store.updateGuide(g) }
                 ))
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
                 .tint(StudioTheme.accent)
 
                 HStack {
@@ -439,7 +470,7 @@ struct DrawingGuideEditorBar: View {
                     Circle()
                         .fill(RGBAColor(hex: hex).swiftUIColor)
                         .frame(width: 22, height: 22)
-                        .overlay(Circle().stroke(store.guide.color.hexString == hex ? Color.white : Color.white.opacity(0.25), lineWidth: store.guide.color.hexString == hex ? 2.5 : 1))
+                        .overlay(Circle().stroke(store.guide.color.hexString == hex ? StudioTheme.accent : StudioTheme.subtleBorder, lineWidth: store.guide.color.hexString == hex ? 2.5 : 1))
                         .onTapGesture {
                             var g = store.guide
                             g.color = RGBAColor(hex: hex)
@@ -479,7 +510,7 @@ private struct CropResizeSheet: View {
             Form {
                 Section(L10n.t("当前尺寸", "Current Size", isZH: isZH)) {
                     Text("\(store.spec.width) × \(store.spec.height) px")
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                 }
                 Section(L10n.t("新尺寸 (64 - 4096)", "New Size (64 - 4096)", isZH: isZH)) {
                     HStack {
@@ -546,7 +577,6 @@ private struct CropResizeSheet: View {
                 heightText = "\(store.spec.height)"
             }
         }
-        .preferredColorScheme(.dark)
         .presentationDetents([.medium])
     }
 }

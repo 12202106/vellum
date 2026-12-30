@@ -16,6 +16,7 @@ public struct DirtyRect: Codable, Equatable, Sendable {
 
 public enum UndoRecord: Sendable {
     case layerPixels(layerId: UUID, before: Data, after: Data, dirtyRect: DirtyRect)
+    case layerMaskPixels(layerId: UUID, before: Data, after: Data, dirtyRect: DirtyRect)
     case layerStructure(
         beforeLayers: [LayerMetadata],
         afterLayers: [LayerMetadata],
@@ -28,7 +29,8 @@ public enum UndoRecord: Sendable {
 
     public var estimatedByteSize: Int {
         switch self {
-        case let .layerPixels(_, before, after, _):
+        case let .layerPixels(_, before, after, _),
+             let .layerMaskPixels(_, before, after, _):
             return before.count + after.count + 128
         case let .layerStructure(_, _, beforeSnaps, afterSnaps, _, _):
             let b = beforeSnaps.values.reduce(0) { $0 + $1.count }

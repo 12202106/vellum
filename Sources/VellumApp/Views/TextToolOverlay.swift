@@ -57,13 +57,13 @@ struct TextToolOverlay: View {
                     HStack {
                         Text(L10n.t("添加文字（可拖拽位置）", "Add Text (Drag to Place)", isZH: isZH))
                             .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(StudioTheme.textPrimary)
                         Spacer()
                         Button(L10n.t("取消", "Cancel", isZH: isZH)) {
                             store.activePopover = .none
                         }
                         .font(.subheadline)
-                        .foregroundColor(.white.opacity(0.8))
+                        .foregroundColor(StudioTheme.textSecondary)
                         Button(L10n.t("栅格化添加", "Apply", isZH: isZH)) {
                             store.commitTextLayer()
                         }
@@ -73,7 +73,6 @@ struct TextToolOverlay: View {
 
                     TextField(L10n.t("输入文字...", "Type text...", isZH: isZH), text: $store.textConfig.text)
                         .textFieldStyle(.roundedBorder)
-                        .preferredColorScheme(.dark)
 
                     // Font family chips + style toggles
                     HStack(spacing: 6) {
@@ -83,10 +82,10 @@ struct TextToolOverlay: View {
                             } label: {
                                 Text(fam.label)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundColor(store.textConfig.fontFamily == fam ? .black : .white)
+                                    .foregroundColor(store.textConfig.fontFamily == fam ? .white : StudioTheme.textPrimary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
-                                    .background(store.textConfig.fontFamily == fam ? Color.white : StudioTheme.elevatedSurface)
+                                    .background(store.textConfig.fontFamily == fam ? StudioTheme.accent : StudioTheme.elevatedSurface)
                                     .clipShape(Capsule())
                             }
                         }
@@ -137,9 +136,9 @@ struct TextToolOverlay: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.caption.weight(.bold))
-                .foregroundColor(active ? .black : .white)
+                .foregroundColor(active ? .white : StudioTheme.textPrimary)
                 .frame(width: 28, height: 28)
-                .background(active ? Color.white : StudioTheme.elevatedSurface)
+                .background(active ? StudioTheme.accent : StudioTheme.elevatedSurface)
                 .clipShape(Circle())
         }
     }

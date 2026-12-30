@@ -31,6 +31,11 @@ struct StudioView: View {
                     ReferenceWindowView()
                 }
 
+                // Detached Floating Color Companion (Procreate-style)
+                if store.isFloatingColorCompanion {
+                    FloatingColorCompanionView()
+                }
+
                 // Dismiss backdrop when a popover is open
                 if store.activePopover != .none && store.activePopover != .adjustments && store.activePopover != .drawingGuideEditor && store.activePopover != .timelapse && store.activePopover != .textTool && store.activePopover != .quickMenu {
                     Color.black.opacity(0.001)
@@ -39,10 +44,14 @@ struct StudioView: View {
                 }
 
                 // Top floating toolbar
-                VStack(spacing: 0) {
+                VStack(spacing: 8) {
                     topBar(safeTop: geo.safeAreaInsets.top)
                         .padding(.horizontal, 12)
                         .padding(.top, max(8, geo.safeAreaInsets.top > 0 ? 4 : 10))
+                    if let scrubId = store.opacityScrubLayerId,
+                       let scrubLayer = store.layers.first(where: { $0.id == scrubId }) {
+                        opacityScrubBanner(layer: scrubLayer)
+                    }
                     Spacer()
                 }
 
@@ -99,7 +108,7 @@ struct StudioView: View {
                             } label: {
                                 Text(abs(rotDeg) > 1 ? "\(relZoomPct)% · \(rotDeg)°" : "\(relZoomPct)%")
                                     .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(StudioTheme.textPrimary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
                                     .studioGlassCapsule()
@@ -157,7 +166,7 @@ struct StudioView: View {
                     VStack(spacing: 8) {
                         Text(hud)
                             .font(.subheadline.monospacedDigit().weight(.semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(StudioTheme.textPrimary)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
                             .studioGlassCapsule()
@@ -191,10 +200,10 @@ struct StudioView: View {
                                     } label: {
                                         Text("\(Int((p * 100).rounded()))%")
                                             .font(.caption2.monospacedDigit().weight(.semibold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(StudioTheme.textPrimary)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 5)
-                                            .background(Color.white.opacity(0.18))
+                                            .background(StudioTheme.elevatedSurface)
                                             .clipShape(Capsule())
                                     }
                                 }
@@ -213,7 +222,7 @@ struct StudioView: View {
                     VStack {
                         Text(toast)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(StudioTheme.textPrimary)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 9)
                             .studioGlassCapsule()
@@ -262,7 +271,7 @@ struct StudioView: View {
                             Text(L10n.t("画廊", "Gallery", isZH: isZH))
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                     }
@@ -341,6 +350,36 @@ struct StudioView: View {
         }
     }
 
+    private func opacityScrubBanner(layer: LayerMetadata) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hand.draw")
+                .font(.caption.weight(.bold))
+                .foregroundColor(StudioTheme.accent)
+            Text(layer.name)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(StudioTheme.textPrimary)
+                .lineLimit(1)
+            Text("\(Int((layer.opacity * 100).rounded()))%")
+                .font(.caption.monospacedDigit().weight(.bold))
+                .foregroundColor(StudioTheme.accent)
+            Button {
+                store.opacityScrubLayerId = nil
+                Haptics.light(store.preferences.hapticsEnabled)
+            } label: {
+                Text(L10n.t("完成", "Done", isZH: isZH))
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(StudioTheme.accent)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .studioGlassCapsule()
+    }
+
     private func topIconButton(_ systemName: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: {
             Haptics.selection(store.preferences.hapticsEnabled)
@@ -348,7 +387,7 @@ struct StudioView: View {
         }) {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(active ? StudioTheme.accent : .white.opacity(0.92))
+                .foregroundColor(active ? StudioTheme.accent : StudioTheme.textPrimary.opacity(0.92))
                 .frame(width: 34, height: 34)
                 .background(active ? StudioTheme.accent.opacity(0.18) : Color.clear)
                 .clipShape(Circle())
@@ -428,9 +467,9 @@ struct StudioView: View {
             } label: {
                 Image(systemName: "eyedropper")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(store.activeTool == .eyedropper ? StudioTheme.accent : .white)
+                    .foregroundColor(store.activeTool == .eyedropper ? StudioTheme.accent : StudioTheme.textPrimary)
                     .frame(width: 30, height: 30)
-                    .background(store.activeTool == .eyedropper ? StudioTheme.accent.opacity(0.25) : Color.white.opacity(0.08))
+                    .background(store.activeTool == .eyedropper ? StudioTheme.accent.opacity(0.25) : StudioTheme.elevatedSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
@@ -455,7 +494,7 @@ struct StudioView: View {
                         }
                     }
                 },
-                tint: .white
+                tint: StudioTheme.textPrimary
             )
             .frame(width: 28, height: 128)
 
@@ -468,14 +507,14 @@ struct StudioView: View {
                 } label: {
                     Image(systemName: "circle.hexagongrid.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(store.activePopover == .quickMenu ? StudioTheme.accent : .white.opacity(0.88))
+                        .foregroundColor(store.activePopover == .quickMenu ? StudioTheme.accent : StudioTheme.textPrimary.opacity(0.88))
                         .frame(width: 30, height: 30)
                 }
 
                 Button { store.undo() } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(store.canUndo ? .white : .white.opacity(0.28))
+                        .foregroundColor(store.canUndo ? StudioTheme.textPrimary : StudioTheme.textSecondary.opacity(0.4))
                         .frame(width: 30, height: 30)
                 }
                 .disabled(!store.canUndo)
@@ -483,7 +522,7 @@ struct StudioView: View {
                 Button { store.redo() } label: {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(store.canRedo ? .white : .white.opacity(0.28))
+                        .foregroundColor(store.canRedo ? StudioTheme.textPrimary : StudioTheme.textSecondary.opacity(0.4))
                         .frame(width: 30, height: 30)
                 }
                 .disabled(!store.canRedo)
@@ -613,7 +652,7 @@ struct StudioView: View {
             HStack {
                 Text(L10n.t("色彩填充阈值", "ColorDrop Threshold", isZH: isZH))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Text("\(Int((store.colorDropThreshold * 100).rounded()))%")
                     .font(.subheadline.monospacedDigit())
@@ -632,7 +671,7 @@ struct StudioView: View {
                 Button(L10n.t("取消", "Cancel", isZH: isZH)) {
                     store.cancelColorDrop()
                 }
-                .foregroundColor(.white.opacity(0.8))
+                .foregroundColor(StudioTheme.textSecondary)
                 Spacer()
                 Button(L10n.t("应用", "Apply", isZH: isZH)) {
                     store.commitColorDrop()
@@ -652,7 +691,7 @@ struct StudioView: View {
             HStack {
                 Text(L10n.t("色彩调整", "Adjustments", isZH: isZH))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Button {
                     var p = store.adjustmentParams
@@ -664,12 +703,12 @@ struct StudioView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(store.adjustmentParams.invert ? StudioTheme.accent : StudioTheme.elevatedSurface)
-                        .foregroundColor(.white)
+                        .foregroundColor(store.adjustmentParams.invert ? .white : StudioTheme.textPrimary)
                         .clipShape(Capsule())
                 }
                 Button(L10n.t("取消", "Cancel", isZH: isZH)) { store.cancelAdjustments() }
                     .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.75))
+                    .foregroundColor(StudioTheme.textSecondary)
                 Button(L10n.t("应用", "Apply", isZH: isZH)) { store.commitAdjustments() }
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(StudioTheme.accent)
@@ -713,7 +752,7 @@ struct StudioView: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(store.selectionMode == mode ? StudioTheme.accent : Color.clear)
-                            .foregroundColor(.white)
+                            .foregroundColor(store.selectionMode == mode ? .white : StudioTheme.textPrimary)
                             .clipShape(Capsule())
                     }
                 }
@@ -725,8 +764,8 @@ struct StudioView: View {
                         Text(cm == .replace ? "=" : (cm == .add ? "+" : "−"))
                             .font(.caption.bold())
                             .frame(width: 24, height: 24)
-                            .background(store.selectionCombineMode == cm ? Color.white : Color.white.opacity(0.14))
-                            .foregroundColor(store.selectionCombineMode == cm ? .black : .white)
+                            .background(store.selectionCombineMode == cm ? StudioTheme.accent : StudioTheme.elevatedSurface)
+                            .foregroundColor(store.selectionCombineMode == cm ? .white : StudioTheme.textPrimary)
                             .clipShape(Circle())
                     }
                 }
@@ -740,7 +779,7 @@ struct StudioView: View {
                                           set: { store.magicWandTolerance = Float($0) }), in: 0.02...0.85)
                         .tint(StudioTheme.accent)
                     Text("\(Int(store.magicWandTolerance * 100))%")
-                        .font(.caption2.monospacedDigit()).foregroundColor(.white).frame(width: 34)
+                        .font(.caption2.monospacedDigit()).foregroundColor(StudioTheme.textPrimary).frame(width: 34)
                 }
             }
 
@@ -756,7 +795,7 @@ struct StudioView: View {
                     .foregroundColor(.red.opacity(0.9))
             }
             .font(.caption.weight(.semibold))
-            .foregroundColor(.white)
+            .foregroundColor(StudioTheme.textPrimary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -778,7 +817,7 @@ struct StudioView: View {
                     store.updateTransform(tf)
                 } label: {
                     Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                 }
                 Button {
                     var tf = store.transformState
@@ -786,13 +825,13 @@ struct StudioView: View {
                     store.updateTransform(tf)
                 } label: {
                     Image(systemName: "arrow.up.and.down.righttriangle.up.righttriangle.down")
-                        .foregroundColor(.white)
+                        .foregroundColor(StudioTheme.textPrimary)
                 }
                 Button(L10n.t("重置", "Reset", isZH: isZH)) {
                     store.updateTransform(.identity)
                 }
                 .font(.caption.weight(.semibold))
-                .foregroundColor(.white.opacity(0.8))
+                .foregroundColor(StudioTheme.textSecondary)
                 Button(L10n.t("取消", "Cancel", isZH: isZH)) { store.cancelTransform() }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.red.opacity(0.9))
@@ -828,7 +867,7 @@ struct StudioView: View {
         VStack(spacing: 12) {
             Text(L10n.t("拷贝与粘贴", "Copy & Paste", isZH: isZH))
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
             HStack(spacing: 16) {
                 quickMenuButton("doc.on.doc", L10n.t("拷贝图层", "Copy Layer", isZH: isZH)) {
                     store.copyActiveLayer()
@@ -856,13 +895,13 @@ struct StudioView: View {
             VStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.title3)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                     .frame(width: 48, height: 48)
                     .background(StudioTheme.elevatedSurface)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Text(label)
                     .font(.caption2)
-                    .foregroundColor(.white.opacity(0.9))
+                    .foregroundColor(StudioTheme.textPrimary.opacity(0.9))
             }
         }
     }
@@ -898,7 +937,7 @@ private struct VerticalStudioSlider: View {
 
             ZStack(alignment: .bottom) {
                 Capsule()
-                    .fill(Color.white.opacity(0.14))
+                    .fill(StudioTheme.subtleBorder.opacity(0.9))
                     .frame(width: 10)
                     .frame(maxWidth: .infinity)
 

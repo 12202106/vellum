@@ -41,12 +41,12 @@ struct ReferenceWindowView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.caption)
-                        .foregroundColor(.white.opacity(0.65))
+                        .foregroundColor(StudioTheme.textSecondary)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.black.opacity(0.32))
+            .background(StudioTheme.railSurface)
             .gesture(
                 DragGesture()
                     .onChanged { g in
@@ -121,7 +121,7 @@ struct ReferenceWindowView: View {
                 // Corner resize grip
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.white.opacity(0.65))
+                    .foregroundColor(StudioTheme.textSecondary)
                     .padding(6)
                     .gesture(
                         DragGesture()
@@ -136,7 +136,7 @@ struct ReferenceWindowView: View {
                     )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black.opacity(0.2))
+            .background(StudioTheme.panelSurface.opacity(0.5))
         }
         .frame(width: windowSize.width, height: windowSize.height)
         .studioGlassRoundedRect(cornerRadius: 16)

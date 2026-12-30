@@ -49,6 +49,8 @@ public final class StrokeInterpolator {
     private var stampCount: Int = 0
     private var rng: DeterministicRNG
     private var history: [StrokePoint] = []
+    private var prevMidpoint: StrokePoint?
+    private var lastControlPoint: StrokePoint?
     private var motionWindow: [StrokePoint] = []
     private var strokePointsRaw: [StrokePoint] = []
     private var assistAnchor: StrokePoint?
@@ -87,6 +89,8 @@ public final class StrokeInterpolator {
         totalDistance = 0
         stampCount = 0
         history.removeAll(keepingCapacity: true)
+        prevMidpoint = nil
+        lastControlPoint = nil
         motionWindow.removeAll(keepingCapacity: true)
         strokePointsRaw.removeAll(keepingCapacity: true)
         assistAnchor = nil
@@ -107,6 +111,8 @@ public final class StrokeInterpolator {
         lastEmittedPoint = point
         smoothedForce = point.force
         history.append(point)
+        prevMidpoint = point
+        lastControlPoint = point
         let taperScale = taperFactor(progress: 0.0, isStart: true)
         return emitSymmetryStamps(
             at: point,
@@ -164,25 +170,80 @@ public final class StrokeInterpolator {
             return []
         }
 
+        // Zero-latency Quadratic Bézier midpoint curve smoothing (silky cursive feel!)
         var stamps: [BrushStamp] = []
-        if history.count >= 4 {
-            let p0 = history[0]
-            let p1 = history[1]
-            let p2 = history[2]
-            let p3 = history[3]
-            let chord = p1.distance(to: p2)
-            let steps = max(1, min(16, Int(ceil(chord / 3.0))))
-            var prevSub = p1
+        if let prevMid = prevMidpoint, let ctrl = lastControlPoint {
+            let newMid = StrokePoint(
+                x: (ctrl.x + nextSmoothed.x) * 0.5,
+                y: (ctrl.y + nextSmoothed.y) * 0.5,
+                force: (ctrl.force + nextSmoothed.force) * 0.5,
+                altitude: (ctrl.altitude + nextSmoothed.altitude) * 0.5,
+                azimuth: nextSmoothed.azimuth,
+                timestamp: (ctrl.timestamp + nextSmoothed.timestamp) * 0.5,
+                isStylus: nextSmoothed.isStylus
+            )
+            let approxLen = prevMid.distance(to: ctrl) + ctrl.distance(to: newMid)
+            let steps = max(1, min(18, Int(ceil(approxLen / 2.5))))
+            var prevSub = prevMid
             for i in 1...steps {
                 let t = Float(i) / Float(steps)
-                let sub = catmullRom(p0: p0, p1: p1, p2: p2, p3: p3, t: t)
+                let sub = quadBezier(p0: prevMid, p1: ctrl, p2: newMid, t: t)
                 stamps.append(contentsOf: emitSegment(from: prevSub, to: sub))
                 prevSub = sub
             }
+            prevMidpoint = newMid
+            lastControlPoint = nextSmoothed
         } else {
             stamps.append(contentsOf: emitSegment(from: last, to: nextSmoothed))
+            prevMidpoint = nextSmoothed
+            lastControlPoint = nextSmoothed
         }
         return stamps
+    }
+
+    /// Generates transient non-mutating stamps for Apple Pencil `predictedTouches` zero-lag overlay.
+    public func predictStamps(for predictedPoints: [StrokePoint]) -> [BrushStamp] {
+        guard !predictedPoints.isEmpty, let start = lastEmittedPoint else { return [] }
+        var output: [BrushStamp] = []
+        let savedTotal = totalDistance
+        let savedResidual = residualDistance
+        let savedLast = lastEmittedPoint
+        let savedCount = stampCount
+        let savedRNG = rng
+        defer {
+            totalDistance = savedTotal
+            residualDistance = savedResidual
+            lastEmittedPoint = savedLast
+            stampCount = savedCount
+            rng = savedRNG
+        }
+        var prev = start
+        for pt in predictedPoints.prefix(4) {
+            output.append(contentsOf: emitSegment(from: prev, to: pt))
+            prev = pt
+        }
+        return output
+    }
+
+    private func quadBezier(p0: StrokePoint, p1: StrokePoint, p2: StrokePoint, t: Float) -> StrokePoint {
+        let mt: Float = 1.0 - t
+        let a: Float = mt * mt
+        let b: Float = 2.0 * mt * t
+        let c: Float = t * t
+        let x: Float = a * p0.x + b * p1.x + c * p2.x
+        let y: Float = a * p0.y + b * p1.y + c * p2.y
+        let f: Float = max(0.05, min(1.0, a * p0.force + b * p1.force + c * p2.force))
+        let alt: Float = max(0.05, min(Float.pi * 0.5, a * p0.altitude + b * p1.altitude + c * p2.altitude))
+        let ts: Double = Double(a) * p0.timestamp + Double(b) * p1.timestamp + Double(c) * p2.timestamp
+        return StrokePoint(
+            x: x,
+            y: y,
+            force: f,
+            altitude: alt,
+            azimuth: p2.azimuth,
+            timestamp: ts,
+            isStylus: p2.isStylus
+        )
     }
 
     public func finish() -> [BrushStamp] {

@@ -12,7 +12,7 @@ struct VellumApp: App {
             RootView()
                 .environmentObject(galleryStore)
                 .environmentObject(studioStore)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(StudioTheme.preferredColorScheme(studioStore.preferences.appearance))
                 .onChange(of: scenePhase) { newPhase in
                     if newPhase == .background || newPhase == .inactive {
                         studioStore.saveNowIfDirty(galleryStore: galleryStore)

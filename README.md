@@ -2,11 +2,15 @@
 
 **Vellum** is a standalone, native **SwiftUI + UIKit + Metal** digital painting studio for **iOS & iPadOS** (min **iOS 16.0**, built with **iPhoneOS 26.5 SDK** for native Liquid Glass chrome), packaged as an unsigned `.ipa` ready for sideloading via AltStore, SideStore, Sideloadly, TrollStore, Feather, or ESign.
 
-> **中文简介**：Vellum 是一款原生 SwiftUI + Metal 的 iOS/iPadOS 数字绘画工作室，提供 120Hz GPU 画布、全功能画笔工作室（含实时 Metal 试画板）、10 项实时 GPU 调整与液化变形、18 种混合模式、自动魔棒选区、交互式变换与磁吸辅助线、原生文字工具、浮动参考窗口、一点/两点透视指引以及缩时回放。
+> **中文简介**：Vellum 是一款原生 SwiftUI + Metal 的 iOS/iPadOS 数字绘画工作室，支持 **深色/浅色双界面**、**Procreate 同款同心圆调色盘（含浮窗分离）**、**120Hz 零阻塞 GPU 画布（三层合成缓存 + 预测墨迹 + 二次贝塞尔平滑）**、**完整图层系统（非破坏性蒙版 / 折叠图层组 / 5 大类 20 种混合模式 / 独显 / 全画布滑动调不透明度 / 图层绘图辅助）**、全功能画笔工作室、10 项实时 GPU 调整与液化变形。
 
 ## Highlights
 
-- **GPU-Accelerated Metal Canvas (up to 120Hz ProMotion)**:
+- **Adaptive Light & Dark Interface (iOS 16–26)**:
+  - Seamless **Dark / Light / System** appearance switch in Gallery toolbar and Actions → Prefs, dynamically updating panels, glass chrome, and Metal canvas backdrop
+- **GPU-Accelerated Metal Canvas (120Hz Zero-Stall Pipeline)**:
+  - Non-blocking command submission with **3-layer stroke composite caching** (`belowActiveTex` / `aboveActiveTex` / `preStrokeTex`), **Quadratic Bézier midpoint curve smoothing**, and transient Apple Pencil **`predictedTouches` ink**
+  - Fast 1-pass GPU `128×128` thumbnail downscaling & debounced persistence
   - Premultiplied-alpha `BGRA8Unorm` layer textures with instanced procedural stamping
   - 240Hz coalesced touches + Apple Pencil force, tilt, azimuth & optional palm rejection
   - Independent last-used brush, size & opacity memory for **Paint**, **Smudge**, and **Eraser**
@@ -17,9 +21,9 @@
 - **Adjustments Studio (10 GPU Effects + Liquify)**:
   - **HSB**, **3-Zone Color Balance** (Shadows/Midtones/Highlights), **4-Channel Curves LUT**, **Gradient Map** (8 presets), **Gaussian Blur**, **Motion Blur**, **Sharpen**, **Noise** (Mono/RGB), **Chromatic Aberration**, **Bloom**, and **Split-View Before/After** comparison
   - Real-time GPU **Liquify** warp (`Push`, `Twirl R`, `Twirl L`, `Pinch`, `Expand`, `Reconstruct`)
-- **Layers, Color, Selection & Studio Tools**:
-  - **18 GPU blend modes** (`N`, `M`, `S`, `O`, `Da`, `Li`, `CD`, `CB`, `SL`, `HL`, `Di`, `Ex`, `Hu`, `Sa`, `LB`, `Ad`, `Co`, `Lu`), Alpha Lock, Clipping Mask, Reference Layer, **Select Layer Contents**, checkerboard thumbnails
-  - **5-Tab Color System** (Disc, Classic, Interactive Circular **Harmony Wheel**, Value, Palettes) + **ColorDrop** scanline flood fill with Reference Layer & Selection support + long-press Color Circle to swap previous color
+- **Procreate-Grade Layers, Bespoke Color Studio & Tools**:
+  - **20 GPU blend modes across 5 categories** (Darken / Lighten / Contrast / Difference / Color, including **Subtract** & **Divide**), **Non-Destructive Layer Masks** (paint/erase, invert, clear, apply, delete), **Collapsible Layer Groups** (multi-select Group, Combine Down, Flatten, Ungroup), **Solo Layer** (long-press visibility), **Full-Canvas Opacity Scrub**, **Per-Layer Drawing Assist**, Alpha Lock, Clipping Mask, Reference Layer & Layer Options sheet
+  - **Bespoke Color Studio** (zero stock sliders): **Concentric Circular Color Disc** (`1×`/zoomed, double-tap snap), custom gradient pill sliders, **Interactive Harmony Wheel**, Value (HSB/RGB/Hex), Palettes (30-swatch cards), **Color History**, and **Detached Floating Color Companion** + **ColorDrop** scanline flood fill with Reference Layer & Selection support
   - **Selection Engine**: Freehand, Rectangle, Ellipse & **Automatic Magic Wand** with Replace/Add/Remove, Tolerance, Feather, Copy to New Layer & Cut
   - **Transform Bounding Box**: 8 corner/edge handles, top rotation handle, golden center & 45° magnetic snapping guides, 2-finger direct layer pinch/rotate
   - **Native Text Tool**, draggable/resizable **Reference Companion Window** (Canvas overview / Photo eyedropper), **6-Slot Radial QuickMenu**, **1-Pt / 2-Pt Perspective & Symmetry Guides**, **Crop & Resize Canvas**, **Time-Lapse Replay** (`1×/2×/4×`), **Gallery Search & Sort**, bilingual UI (**简体中文 / English**)

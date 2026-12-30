@@ -418,7 +418,7 @@ final class VellumCoreTests: XCTestCase {
     // MARK: - Expanded Studio-Wide Features
 
     func testAll18BlendModes() {
-        XCTAssertEqual(BlendMode.allCases.count, 18)
+        XCTAssertEqual(BlendMode.allCases.count, 20)
         let dst = RGBAColor(r: 0.4, g: 0.4, b: 0.4, a: 1.0)
         let src = RGBAColor(r: 0.8, g: 0.3, b: 0.5, a: 1.0)
 
@@ -491,5 +491,122 @@ final class VellumCoreTests: XCTestCase {
         XCTAssertFalse(snapped.isEmpty)
         // Snapped diagonal toward VP (500, 500) keeps x ≈ y
         XCTAssertEqual(snapped.last!.x, snapped.last!.y, accuracy: 8.0)
+    }
+
+    // MARK: - v0.2.0 Tests (20 Blend Modes, Groups, Masks, Appearance, Bezier & Predict)
+
+    func testTwentyBlendModesAndCategories() {
+        XCTAssertEqual(BlendMode.allCases.count, 20)
+        var seen = Set<BlendMode>()
+        for cat in BlendModeCategory.allCases {
+            let modes = BlendMode.modes(in: cat)
+            XCTAssertFalse(modes.isEmpty, "Category \(cat) must have modes")
+            for m in modes {
+                XCTAssertEqual(m.category, cat)
+                seen.insert(m)
+            }
+        }
+        XCTAssertEqual(seen.count, 20)
+
+        let dst = RGBAColor(r: 0.8, g: 0.6, b: 0.4, a: 1.0)
+        let src = RGBAColor(r: 0.3, g: 0.2, b: 0.5, a: 1.0)
+
+        let sub = PixelEngine.blend(src: src, dst: dst, mode: .subtract)
+        XCTAssertEqual(sub.r, 0.5, accuracy: 0.01)
+        XCTAssertEqual(sub.g, 0.4, accuracy: 0.01)
+        XCTAssertEqual(sub.b, 0.0, accuracy: 0.01)
+
+        let div = PixelEngine.blend(src: src, dst: dst, mode: .divide)
+        XCTAssertEqual(div.r, 1.0, accuracy: 0.01)
+        XCTAssertEqual(div.g, 1.0, accuracy: 0.01)
+        XCTAssertEqual(div.b, 0.8, accuracy: 0.01)
+    }
+
+    func testLayerMaskGroupAndAppearanceCodableBackwardsCompatibility() throws {
+        // Legacy LayerMetadata JSON without v0.2.0 keys must decode cleanly
+        let legacyLayerJSON = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "name": "Layer 1",
+          "isVisible": true,
+          "opacity": 0.9,
+          "blendMode": 0,
+          "isAlphaLocked": false,
+          "isClippingMask": false,
+          "isReference": false,
+          "isLocked": false
+        }
+        """.data(using: .utf8)!
+        let decodedLayer = try JSONDecoder().decode(LayerMetadata.self, from: legacyLayerJSON)
+        XCTAssertFalse(decodedLayer.hasMask)
+        XCTAssertTrue(decodedLayer.maskEnabled)
+        XCTAssertFalse(decodedLayer.isDrawingAssisted)
+        XCTAssertNil(decodedLayer.groupId)
+
+        // Legacy StudioPreferences JSON without appearance must default to .dark
+        let legacyPrefsJSON = "{}".data(using: .utf8)!
+        let decodedPrefs = try JSONDecoder().decode(StudioPreferences.self, from: legacyPrefsJSON)
+        XCTAssertEqual(decodedPrefs.appearance, .dark)
+
+        // Round-trip new LayerGroup & Mask fields
+        let grp = LayerGroup(name: "Sketch Group", isVisible: true, isExpanded: false, opacity: 0.75, isLocked: true)
+        var layer = LayerMetadata(name: "Ink")
+        layer.hasMask = true
+        layer.maskEnabled = false
+        layer.isDrawingAssisted = true
+        layer.groupId = grp.id
+
+        let encoded = try JSONEncoder().encode(CanvasManifest(
+            id: UUID(), title: "Test", spec: CanvasSpec(width: 512, height: 512),
+            layers: [layer], groups: [grp]
+        ))
+        let decodedManifest = try JSONDecoder().decode(CanvasManifest.self, from: encoded)
+        XCTAssertEqual(decodedManifest.groups.count, 1)
+        XCTAssertEqual(decodedManifest.groups[0].name, "Sketch Group")
+        XCTAssertEqual(decodedManifest.groups[0].opacity, 0.75, accuracy: 0.001)
+        XCTAssertFalse(decodedManifest.groups[0].isExpanded)
+        XCTAssertTrue(decodedManifest.layers[0].hasMask)
+        XCTAssertFalse(decodedManifest.layers[0].maskEnabled)
+        XCTAssertTrue(decodedManifest.layers[0].isDrawingAssisted)
+        XCTAssertEqual(decodedManifest.layers[0].groupId, grp.id)
+    }
+
+    func testStrokeInterpolatorBezierAndPredictNonMutating() {
+        let preset = BrushLibrary.preset(withId: "cal.monoline")!
+        let interp = StrokeInterpolator(
+            preset: preset, normalizedSize: 0.3, normalizedOpacity: 1.0,
+            color: .black, canvasWidth: 1000, canvasHeight: 1000
+        )
+        _ = interp.begin(at: StrokePoint(x: 100, y: 100))
+        _ = interp.append(StrokePoint(x: 140, y: 120))
+        let rawCountBefore = interp.rawPoints.count
+
+        let predicted = interp.predictStamps(for: [
+            StrokePoint(x: 180, y: 160),
+            StrokePoint(x: 220, y: 200),
+        ])
+        XCTAssertFalse(predicted.isEmpty, "Predicted stamps should be generated for transient ink")
+        XCTAssertEqual(interp.rawPoints.count, rawCountBefore, "predictStamps must not mutate committed rawPoints")
+
+        let tail = interp.append(StrokePoint(x: 180, y: 155))
+        XCTAssertFalse(tail.isEmpty)
+        let fin = interp.finish()
+        XCTAssertGreaterThanOrEqual(fin.count, 0)
+    }
+
+    func testUndoStackLayerMaskByteAccounting() {
+        let stack = UndoStack(maxSteps: 5, maxBytes: 500)
+        let lid = UUID()
+        stack.push(.layerMaskPixels(
+            layerId: lid,
+            before: Data(repeating: 255, count: 100),
+            after: Data(repeating: 0, count: 100),
+            dirtyRect: DirtyRect(x: 0, y: 0, width: 10, height: 10)
+        ))
+        XCTAssertTrue(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+        _ = stack.undo()
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertTrue(stack.canRedo)
     }
 }

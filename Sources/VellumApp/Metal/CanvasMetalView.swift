@@ -28,9 +28,11 @@ final class CanvasTouchView: UIView {
     private var strokeLastPoint: CGPoint = .zero
     private var initialTouchPoint: CGPoint = .zero
 
-    // Selection, liquify & transform drag tracking
+    // Selection, liquify, predicted touches & transform drag tracking
     private var selectionPoints: [CGPoint] = []
     private var prevLiquifyCanvasPt: CGPoint?
+    private var predictedStamps: [BrushStamp] = []
+    private var opacityScrubStartVal: Float = 1.0
     private var transformStartPoint: CGPoint = .zero
     private var transformStartState: LayerTransformState = .identity
 
@@ -119,13 +121,17 @@ final class CanvasTouchView: UIView {
               bounds.width > 1, bounds.height > 1,
               let drawable = metalLayer.nextDrawable() else { return }
 
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let backdrop = StudioTheme.canvasBackdropSIMD(isDark: isDark)
         let now = Float(CACurrentMediaTime() - startTime)
         store.engine.renderFrame(
             to: drawable,
             viewportSize: bounds.size,
             transform: store.viewportTransform,
             guides: store.guide,
-            time: now
+            time: now,
+            backdropColor: backdrop,
+            predictedStamps: predictedStamps
         )
     }
 
@@ -179,6 +185,12 @@ final class CanvasTouchView: UIView {
         strokeLastPoint = viewPt
         drawingTouch = touch
 
+        // Full-Canvas Opacity Scrub gesture mode (Procreate 2-finger tap on layer!)
+        if let scrubId = store.opacityScrubLayerId, let layer = store.layers.first(where: { $0.id == scrubId }) {
+            opacityScrubStartVal = layer.opacity
+            return
+        }
+
         if store.activeTool == .eyedropper {
             beginEyedropper(at: viewPt)
             return
@@ -217,6 +229,16 @@ final class CanvasTouchView: UIView {
             scheduleEyedropperTimer(at: viewPt)
         }
 
+        // Per-layer Drawing Assist: enable assisted axis/symmetry snapping only when guide enabled OR layer is assisted
+        let editingMask = (store.editingMaskLayerId == layer.id && layer.hasMask)
+        var effectiveGuide = store.guide
+        if layer.isDrawingAssisted && store.guide.type != .none {
+            effectiveGuide.isEnabled = true
+            effectiveGuide.assistedDrawing = true
+        } else if !store.guide.isEnabled {
+            effectiveGuide.assistedDrawing = false
+        }
+
         let preset = store.activeBrushPreset
         let interp = StrokeInterpolator(
             preset: preset,
@@ -226,16 +248,17 @@ final class CanvasTouchView: UIView {
             secondaryColor: store.previousColor,
             canvasWidth: Float(store.spec.width),
             canvasHeight: Float(store.spec.height),
-            guide: store.guide
+            guide: effectiveGuide
         )
         self.interpolator = interp
         self.isDrawingStroke = true
         self.quickShapeFired = false
+        self.predictedStamps = []
 
-        store.engine.beginStroke(layerId: layer.id, tool: store.activeTool)
+        store.engine.beginStroke(layerId: layer.id, tool: store.activeTool, editingMask: editingMask)
         let sp = makeStrokePoint(from: touch)
         let stamps = interp.begin(at: sp)
-        store.engine.renderStamps(stamps, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked)
+        store.engine.renderStamps(stamps, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked, editingMask: editingMask)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -260,6 +283,14 @@ final class CanvasTouchView: UIView {
             gestureMoved = true
             eyedropperTimer?.invalidate()
             eyedropperTimer = nil
+        }
+
+        // Handle full-canvas Opacity Scrub horizontal slide
+        if let scrubId = store.opacityScrubLayerId {
+            let delta = Float((viewPt.x - initialTouchPoint.x) / max(180, bounds.width * 0.65))
+            let newOp = max(0.0, min(1.0, opacityScrubStartVal + delta))
+            store.updateLayer(scrubId) { $0.opacity = newOp }
+            return
         }
 
         if isEyedropperActive {
@@ -308,13 +339,21 @@ final class CanvasTouchView: UIView {
         }
         strokeLastPoint = viewPt
 
+        let editingMask = (store.editingMaskLayerId == layer.id && layer.hasMask)
         let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
         var allStamps: [BrushStamp] = []
         for ct in coalesced {
             allStamps.append(contentsOf: interp.append(makeStrokePoint(from: ct)))
         }
         if !allStamps.isEmpty {
-            store.engine.renderStamps(allStamps, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked)
+            store.engine.renderStamps(allStamps, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked, editingMask: editingMask)
+        }
+        // Transient Apple Pencil predictedTouches overlay for zero-lag ink!
+        if !editingMask && store.activeTool == .paint, let predicted = event?.predictedTouches(for: touch), !predicted.isEmpty {
+            let predPts = predicted.map { makeStrokePoint(from: $0) }
+            predictedStamps = interp.predictStamps(for: predPts)
+        } else {
+            predictedStamps = []
         }
     }
 
@@ -332,6 +371,12 @@ final class CanvasTouchView: UIView {
 
         for t in touches {
             activeTouches.removeAll { $0 === t }
+        }
+
+        // Handle full-canvas Opacity Scrub finish
+        if store.opacityScrubLayerId != nil {
+            drawingTouch = nil
+            return
         }
 
         if isEyedropperActive {
@@ -384,22 +429,26 @@ final class CanvasTouchView: UIView {
     }
 
     private func finishCurrentStroke(cancelled: Bool) {
+        predictedStamps = []
         guard let store, let layer = store.activeLayer else {
             isDrawingStroke = false
             interpolator = nil
             return
         }
+        let editingMask = (store.editingMaskLayerId == layer.id && layer.hasMask)
         if !cancelled && !quickShapeFired, let interp = interpolator {
             let tail = interp.finish()
             if !tail.isEmpty {
-                store.engine.renderStamps(tail, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked)
+                store.engine.renderStamps(tail, tool: store.activeTool, layerId: layer.id, alphaLock: layer.isAlphaLocked, editingMask: editingMask)
             }
         }
         if let record = store.engine.endStroke(layerId: layer.id) {
             if !cancelled {
                 store.commitStrokeUndo(record, layerId: layer.id)
-            } else {
-                store.engine.restoreCompressed(recordBefore(record), toLayerId: layer.id)
+            } else if case let .layerPixels(_, before, _, _) = record {
+                store.engine.restoreCompressed(before, toLayerId: layer.id)
+            } else if case let .layerMaskPixels(_, before, _, _) = record {
+                store.engine.restoreMaskCompressed(before, toLayerId: layer.id)
             }
         }
         isDrawingStroke = false
@@ -572,6 +621,12 @@ final class CanvasTouchView: UIView {
         }
         store.isShowingEyedropper = false
         isEyedropperActive = false
+        // Full-Canvas Opacity Scrub gesture mode (Procreate 2-finger tap on layer!)
+        if let scrubId = store.opacityScrubLayerId, let layer = store.layers.first(where: { $0.id == scrubId }) {
+            opacityScrubStartVal = layer.opacity
+            return
+        }
+
         if store.activeTool == .eyedropper {
             store.activeTool = .paint
         }

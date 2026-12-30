@@ -38,7 +38,7 @@ struct CompositeUniforms {
     float opacity;
     int blendMode;
     int hasClipMask;
-    float pad0;
+    int hasLayerMask;
 };
 
 struct DisplayUniforms {
@@ -62,6 +62,7 @@ struct DisplayUniforms {
     float2 vp1;              // normalized [0,1] vanishing point 1
     float2 vp2;              // normalized [0,1] vanishing point 2
     float2 pad1;
+    float4 backdropColor;
 };
 
 struct AdjustmentColorUniforms {
@@ -440,6 +441,34 @@ fragment float4 smudgeStampFragment(
     return pulled * strength;
 }
 
+fragment float4 maskStampFragment(
+    StampVertexOut in [[stage_in]],
+    texture2d<float, access::sample> selectionTex [[texture(0)]]
+) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float tipAlpha = evaluateBrushTip(in.localUV, in.canvasUV, in.params0, in.params1, in.params2, in.params3);
+    if (tipAlpha <= 0.002) discard_fragment();
+
+    float selMask = 1.0;
+    if (in.selectionEnabled > 0.5) {
+        selMask = selectionTex.sample(s, in.canvasUV).r;
+        if (selMask <= 0.002) discard_fragment();
+    }
+
+    float lum = clamp(dot(in.color.rgb, float3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    float a = clamp(in.color.a * tipAlpha * selMask, 0.0, 1.0);
+    // Mask texture is opaque grayscale RGB (black hides layer, white reveals layer).
+    return float4(float3(lum) * a, a);
+}
+
+fragment float4 downscaleThumbnailFragment(
+    FullscreenVertexOut in [[stage_in]],
+    texture2d<float, access::sample> srcTex [[texture(0)]]
+) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    return srcTex.sample(s, in.uv);
+}
+
 // MARK: - Fullscreen Quad Vertex Shader
 
 struct FullscreenVertexOut {
@@ -548,6 +577,14 @@ static float3 applyBlendMode(float3 s, float3 d, int mode) {
             float3 dh = rgbToHsb(d);
             return hsbToRgb(float3(dh.x, dh.y, clamp(sLum, 0.0, 1.0)));
         }
+        case 18: // Subtract
+            return max(float3(0.0), d - s);
+        case 19: // Divide
+            return float3(
+                s.r <= 0.001 ? 1.0 : min(1.0, d.r / s.r),
+                s.g <= 0.001 ? 1.0 : min(1.0, d.g / s.g),
+                s.b <= 0.001 ? 1.0 : min(1.0, d.b / s.b)
+            );
         default:
             return s;
     }
@@ -558,6 +595,7 @@ fragment float4 layerCompositeFragment(
     texture2d<float, access::sample> baseTex [[texture(0)]],
     texture2d<float, access::sample> topTex [[texture(1)]],
     texture2d<float, access::sample> clipMaskTex [[texture(2)]],
+    texture2d<float, access::sample> layerMaskTex [[texture(3)]],
     constant CompositeUniforms &u [[buffer(0)]]
 ) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
@@ -568,8 +606,12 @@ fragment float4 layerCompositeFragment(
     if (u.hasClipMask != 0) {
         clipA = clipMaskTex.sample(s, in.uv).a;
     }
+    float maskA = 1.0;
+    if (u.hasLayerMask != 0) {
+        maskA = layerMaskTex.sample(s, in.uv).r;
+    }
 
-    float sa = clamp(topP.a * u.opacity * clipA, 0.0, 1.0);
+    float sa = clamp(topP.a * u.opacity * clipA * maskA, 0.0, 1.0);
     if (sa <= 1e-5) return dstP;
 
     float da = clamp(dstP.a, 0.0, 1.0);
@@ -599,8 +641,8 @@ fragment float4 canvasDisplayFragment(
     float2 canvasPx = (unrot / max(0.01, u.zoomScale)) + u.canvasSize * 0.5;
     float2 cUV = canvasPx / max(u.canvasSize, float2(1.0));
 
-    // Backdrop studio obsidian
-    float3 backdrop = float3(0.11, 0.11, 0.13);
+    // Adaptive studio backdrop (Light or Dark interface)
+    float3 backdrop = u.backdropColor.rgb;
 
     // Subtle drop shadow around canvas edge
     float2 outside = max(float2(0.0), max(-canvasPx, canvasPx - u.canvasSize)) * u.zoomScale;

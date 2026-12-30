@@ -50,7 +50,49 @@ public struct CanvasPreset: Identifiable, Hashable, Sendable {
     ]
 }
 
-/// 18 layer blend modes matching MSL `switch (blendMode)` values 0...17.
+public enum InterfaceAppearance: String, Codable, CaseIterable, Sendable {
+    case dark
+    case light
+    case system
+
+    public func title(isZH: Bool) -> String {
+        switch self {
+        case .dark: return isZH ? "深色" : "Dark"
+        case .light: return isZH ? "浅色" : "Light"
+        case .system: return isZH ? "跟随系统" : "System"
+        }
+    }
+}
+
+public enum BlendModeCategory: String, Codable, CaseIterable, Sendable {
+    case darken
+    case lighten
+    case contrast
+    case difference
+    case color
+
+    public var titleEN: String {
+        switch self {
+        case .darken: return "Darken"
+        case .lighten: return "Lighten"
+        case .contrast: return "Contrast"
+        case .difference: return "Difference"
+        case .color: return "Color"
+        }
+    }
+
+    public var titleZH: String {
+        switch self {
+        case .darken: return "变暗"
+        case .lighten: return "变亮"
+        case .contrast: return "对比"
+        case .difference: return "差值"
+        case .color: return "颜色"
+        }
+    }
+}
+
+/// 20 layer blend modes matching MSL `switch (blendMode)` values 0...19.
 public enum BlendMode: Int32, Codable, CaseIterable, Sendable {
     case normal = 0
     case multiply = 1
@@ -70,6 +112,33 @@ public enum BlendMode: Int32, Codable, CaseIterable, Sendable {
     case linearDodge = 15
     case color = 16
     case luminosity = 17
+    case subtract = 18
+    case divide = 19
+
+    public var category: BlendModeCategory {
+        switch self {
+        case .multiply, .darken, .colorBurn, .linearBurn:
+            return .darken
+        case .lighten, .screen, .colorDodge, .linearDodge:
+            return .lighten
+        case .overlay, .softLight, .hardLight:
+            return .contrast
+        case .difference, .exclusion, .subtract, .divide:
+            return .difference
+        case .normal, .hue, .saturation, .color, .luminosity:
+            return .color
+        }
+    }
+
+    public static func modes(in category: BlendModeCategory) -> [BlendMode] {
+        switch category {
+        case .darken: return [.multiply, .colorBurn, .linearBurn, .darken]
+        case .lighten: return [.lighten, .screen, .colorDodge, .linearDodge]
+        case .contrast: return [.overlay, .softLight, .hardLight]
+        case .difference: return [.difference, .exclusion, .subtract, .divide]
+        case .color: return [.normal, .hue, .saturation, .color, .luminosity]
+        }
+    }
 
     public var badge: String {
         switch self {
@@ -91,6 +160,8 @@ public enum BlendMode: Int32, Codable, CaseIterable, Sendable {
         case .linearDodge: return "Ad"
         case .color: return "Co"
         case .luminosity: return "Lu"
+        case .subtract: return "Su"
+        case .divide: return "Dv"
         }
     }
 
@@ -114,6 +185,8 @@ public enum BlendMode: Int32, Codable, CaseIterable, Sendable {
         case .linearDodge: return "Add"
         case .color: return "Color"
         case .luminosity: return "Luminosity"
+        case .subtract: return "Subtract"
+        case .divide: return "Divide"
         }
     }
 
@@ -137,7 +210,34 @@ public enum BlendMode: Int32, Codable, CaseIterable, Sendable {
         case .linearDodge: return "添加 (线性减淡)"
         case .color: return "颜色"
         case .luminosity: return "明度"
+        case .subtract: return "减去"
+        case .divide: return "划分"
         }
+    }
+}
+
+public struct LayerGroup: Identifiable, Codable, Equatable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var isVisible: Bool
+    public var isExpanded: Bool
+    public var opacity: Float
+    public var isLocked: Bool
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isVisible: Bool = true,
+        isExpanded: Bool = true,
+        opacity: Float = 1.0,
+        isLocked: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.isVisible = isVisible
+        self.isExpanded = isExpanded
+        self.opacity = max(0, min(1, opacity))
+        self.isLocked = isLocked
     }
 }
 
@@ -151,6 +251,10 @@ public struct LayerMetadata: Identifiable, Codable, Equatable, Hashable, Sendabl
     public var isClippingMask: Bool
     public var isLocked: Bool
     public var isReference: Bool
+    public var hasMask: Bool
+    public var maskEnabled: Bool
+    public var isDrawingAssisted: Bool
+    public var groupId: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -161,7 +265,11 @@ public struct LayerMetadata: Identifiable, Codable, Equatable, Hashable, Sendabl
         isAlphaLocked: Bool = false,
         isClippingMask: Bool = false,
         isLocked: Bool = false,
-        isReference: Bool = false
+        isReference: Bool = false,
+        hasMask: Bool = false,
+        maskEnabled: Bool = true,
+        isDrawingAssisted: Bool = false,
+        groupId: UUID? = nil
     ) {
         self.id = id
         self.name = name
@@ -172,6 +280,27 @@ public struct LayerMetadata: Identifiable, Codable, Equatable, Hashable, Sendabl
         self.isClippingMask = isClippingMask
         self.isLocked = isLocked
         self.isReference = isReference
+        self.hasMask = hasMask
+        self.maskEnabled = maskEnabled
+        self.isDrawingAssisted = isDrawingAssisted
+        self.groupId = groupId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+        opacity = max(0, min(1, try c.decodeIfPresent(Float.self, forKey: .opacity) ?? 1.0))
+        blendMode = try c.decodeIfPresent(BlendMode.self, forKey: .blendMode) ?? .normal
+        isAlphaLocked = try c.decodeIfPresent(Bool.self, forKey: .isAlphaLocked) ?? false
+        isClippingMask = try c.decodeIfPresent(Bool.self, forKey: .isClippingMask) ?? false
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        isReference = try c.decodeIfPresent(Bool.self, forKey: .isReference) ?? false
+        hasMask = try c.decodeIfPresent(Bool.self, forKey: .hasMask) ?? false
+        maskEnabled = try c.decodeIfPresent(Bool.self, forKey: .maskEnabled) ?? true
+        isDrawingAssisted = try c.decodeIfPresent(Bool.self, forKey: .isDrawingAssisted) ?? false
+        groupId = try c.decodeIfPresent(UUID.self, forKey: .groupId)
     }
 }
 
@@ -786,6 +915,7 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
     public var leftHandedUI: Bool
     public var eyedropperHoldDelay: Float
     public var language: AppLanguage
+    public var appearance: InterfaceAppearance
     public var hapticsEnabled: Bool
     public var showBrushCursor: Bool
     public var recordTimelapse: Bool
@@ -798,6 +928,7 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
         leftHandedUI: Bool = false,
         eyedropperHoldDelay: Float = 0.35,
         language: AppLanguage = .system,
+        appearance: InterfaceAppearance = .dark,
         hapticsEnabled: Bool = true,
         showBrushCursor: Bool = true,
         recordTimelapse: Bool = true,
@@ -809,6 +940,7 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
         self.leftHandedUI = leftHandedUI
         self.eyedropperHoldDelay = max(0.15, min(1.0, eyedropperHoldDelay))
         self.language = language
+        self.appearance = appearance
         self.hapticsEnabled = hapticsEnabled
         self.showBrushCursor = showBrushCursor
         self.recordTimelapse = recordTimelapse
@@ -823,6 +955,7 @@ public struct StudioPreferences: Codable, Equatable, Sendable {
         leftHandedUI = try c.decodeIfPresent(Bool.self, forKey: .leftHandedUI) ?? false
         eyedropperHoldDelay = max(0.15, min(1.0, try c.decodeIfPresent(Float.self, forKey: .eyedropperHoldDelay) ?? 0.35))
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        appearance = try c.decodeIfPresent(InterfaceAppearance.self, forKey: .appearance) ?? .dark
         hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         showBrushCursor = try c.decodeIfPresent(Bool.self, forKey: .showBrushCursor) ?? true
         recordTimelapse = try c.decodeIfPresent(Bool.self, forKey: .recordTimelapse) ?? true

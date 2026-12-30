@@ -11,7 +11,7 @@ struct AdjustmentsMenuPopover: View {
             HStack {
                 Text(L10n.t("调整与特效", "Adjustments", isZH: isZH))
                     .font(.headline)
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
             }
             .padding(.horizontal, 14)
@@ -33,7 +33,7 @@ struct AdjustmentsMenuPopover: View {
                                     .frame(width: 24)
                                 Text(isZH ? kind.titleZH : kind.titleEN)
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(StudioTheme.textPrimary)
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
@@ -60,7 +60,7 @@ struct AdjustmentsMenuPopover: View {
                                 .frame(width: 24)
                             Text(L10n.t("液化变形 (Liquify)", "Liquify", isZH: isZH))
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundColor(.white)
+                                .foregroundColor(StudioTheme.textPrimary)
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption)
@@ -92,7 +92,7 @@ struct AdjustmentsBottomBar: View {
             HStack(spacing: 10) {
                 Text(isZH ? kind.titleZH : kind.titleEN)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                     .lineLimit(1)
 
                 Spacer()
@@ -104,15 +104,15 @@ struct AdjustmentsBottomBar: View {
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
                         .font(.caption.weight(.semibold))
-                        .foregroundColor(store.adjustmentParams.splitPreviewPosition < 0.99 ? .black : .white)
+                        .foregroundColor(store.adjustmentParams.splitPreviewPosition < 0.99 ? .white : StudioTheme.textPrimary)
                         .padding(6)
-                        .background(store.adjustmentParams.splitPreviewPosition < 0.99 ? Color.white : StudioTheme.elevatedSurface)
+                        .background(store.adjustmentParams.splitPreviewPosition < 0.99 ? StudioTheme.accent : StudioTheme.elevatedSurface)
                         .clipShape(Circle())
                 }
 
                 Button(L10n.t("取消", "Cancel", isZH: isZH)) { store.cancelAdjustments() }
                     .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.8))
+                    .foregroundColor(StudioTheme.textSecondary)
 
                 Button(L10n.t("应用", "Apply", isZH: isZH)) { store.commitAdjustments() }
                     .font(.subheadline.weight(.semibold))
@@ -160,7 +160,7 @@ struct AdjustmentsBottomBar: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 12).padding(.vertical, 5)
                         .background(store.adjustmentParams.invert ? StudioTheme.accent : StudioTheme.elevatedSurface)
-                        .foregroundColor(.white)
+                        .foregroundColor(store.adjustmentParams.invert ? .white : StudioTheme.textPrimary)
                         .clipShape(Capsule())
                 }
             }
@@ -185,10 +185,10 @@ struct AdjustmentsBottomBar: View {
                     } label: {
                         Text(ch.titleEN)
                             .font(.caption.weight(.bold))
-                            .foregroundColor(curveChannel == ch ? .black : .white)
+                            .foregroundColor(curveChannel == ch ? .white : StudioTheme.textPrimary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
-                            .background(curveChannel == ch ? Color.white : StudioTheme.elevatedSurface)
+                            .background(curveChannel == ch ? StudioTheme.accent : StudioTheme.elevatedSurface)
                             .clipShape(Capsule())
                     }
                 }
@@ -222,10 +222,10 @@ struct AdjustmentsBottomBar: View {
                                 )
                                 .frame(width: 68, height: 28)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? .white : .clear, lineWidth: 2))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? StudioTheme.accent : .clear, lineWidth: 2))
                                 Text(isZH ? gm.nameZH : gm.nameEN)
                                     .font(.system(size: 10))
-                                    .foregroundColor(active ? .white : StudioTheme.textSecondary)
+                                    .foregroundColor(active ? StudioTheme.textPrimary : StudioTheme.textSecondary)
                             }
                         }
                     }
@@ -271,7 +271,7 @@ struct AdjustmentsBottomBar: View {
                    isOn: Binding(get: { store.adjustmentParams.noiseMonochrome },
                                  set: { var p = store.adjustmentParams; p.noiseMonochrome = $0; store.updateAdjustments(p) }))
                 .font(.caption)
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
                 .tint(StudioTheme.accent)
 
         case .chromaticAberration:
@@ -348,7 +348,7 @@ struct AdjustmentsBottomBar: View {
 
     private var curveTint: Color {
         switch curveChannel {
-        case .master: return .white
+        case .master: return StudioTheme.textPrimary
         case .red: return .red
         case .green: return .green
         case .blue: return StudioTheme.accent
@@ -376,14 +376,14 @@ struct LiquifyBottomBar: View {
             HStack {
                 Text(L10n.t("液化变形", "Liquify", isZH: isZH))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                 Spacer()
                 Button(L10n.t("重置", "Reset", isZH: isZH)) { store.resetLiquify() }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.orange)
                 Button(L10n.t("取消", "Cancel", isZH: isZH)) { store.cancelLiquify() }
                     .font(.caption.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.8))
+                    .foregroundColor(StudioTheme.textSecondary)
                 Button(L10n.t("完成", "Done", isZH: isZH)) { store.commitLiquify() }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(StudioTheme.accent)
@@ -401,10 +401,10 @@ struct LiquifyBottomBar: View {
                                 Image(systemName: m.icon).font(.caption2)
                                 Text(isZH ? m.titleZH : m.titleEN).font(.caption2.weight(.semibold))
                             }
-                            .foregroundColor(active ? .black : .white)
+                            .foregroundColor(active ? .white : StudioTheme.textPrimary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(active ? Color.white : StudioTheme.elevatedSurface)
+                            .background(active ? StudioTheme.accent : StudioTheme.elevatedSurface)
                             .clipShape(Capsule())
                         }
                     }

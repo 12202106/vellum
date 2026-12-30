@@ -5,6 +5,7 @@ public struct CanvasManifest: Codable, Equatable, Sendable {
     public var title: String
     public var spec: CanvasSpec
     public var layers: [LayerMetadata]
+    public var groups: [LayerGroup]
     public var backgroundColor: RGBAColor
     public var backgroundVisible: Bool
     public var guide: DrawingGuideSettings
@@ -17,6 +18,7 @@ public struct CanvasManifest: Codable, Equatable, Sendable {
         title: String,
         spec: CanvasSpec,
         layers: [LayerMetadata],
+        groups: [LayerGroup] = [],
         backgroundColor: RGBAColor = .white,
         backgroundVisible: Bool = true,
         guide: DrawingGuideSettings = DrawingGuideSettings(),
@@ -28,12 +30,28 @@ public struct CanvasManifest: Codable, Equatable, Sendable {
         self.title = title
         self.spec = spec
         self.layers = layers
+        self.groups = groups
         self.backgroundColor = backgroundColor
         self.backgroundVisible = backgroundVisible
         self.guide = guide
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.timelapseFrameCount = timelapseFrameCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        spec = try c.decode(CanvasSpec.self, forKey: .spec)
+        layers = try c.decode([LayerMetadata].self, forKey: .layers)
+        groups = try c.decodeIfPresent([LayerGroup].self, forKey: .groups) ?? []
+        backgroundColor = try c.decodeIfPresent(RGBAColor.self, forKey: .backgroundColor) ?? .white
+        backgroundVisible = try c.decodeIfPresent(Bool.self, forKey: .backgroundVisible) ?? true
+        guide = try c.decodeIfPresent(DrawingGuideSettings.self, forKey: .guide) ?? DrawingGuideSettings()
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? Date()
+        timelapseFrameCount = try c.decodeIfPresent(Int.self, forKey: .timelapseFrameCount) ?? 0
     }
 }
 
@@ -142,10 +160,27 @@ public final class ProjectStorage {
         try? Data(contentsOf: layerFileURL(artworkId: artworkId, layerId: layerId))
     }
 
+    public func layerMaskFileURL(artworkId: UUID, layerId: UUID) -> URL {
+        layersDirectory(for: artworkId).appendingPathComponent("\(layerId.uuidString)_mask.png")
+    }
+
+    public func saveLayerMaskData(_ data: Data, artworkId: UUID, layerId: UUID) throws {
+        let dir = layersDirectory(for: artworkId)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        try data.write(to: layerMaskFileURL(artworkId: artworkId, layerId: layerId), options: .atomic)
+    }
+
+    public func loadLayerMaskData(artworkId: UUID, layerId: UUID) -> Data? {
+        try? Data(contentsOf: layerMaskFileURL(artworkId: artworkId, layerId: layerId))
+    }
+
     public func deleteUnusedLayerFiles(artworkId: UUID, activeLayerIds: Set<UUID>) {
         let dir = layersDirectory(for: artworkId)
         guard let urls = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        let keepNames = Set(activeLayerIds.map { "\($0.uuidString).png" })
+        var keepNames = Set(activeLayerIds.map { "\($0.uuidString).png" })
+        for id in activeLayerIds {
+            keepNames.insert("\(id.uuidString)_mask.png")
+        }
         for url in urls where !keepNames.contains(url.lastPathComponent) {
             try? fileManager.removeItem(at: url)
         }

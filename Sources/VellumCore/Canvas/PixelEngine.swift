@@ -339,6 +339,14 @@ public enum PixelEngine {
             let dHSB = RGBAColor(r: dr, g: dg, b: db).hsb
             let res = HSBColor(h: dHSB.h, s: dHSB.s, b: min(1, max(0, sLum))).rgba
             return (res.r, res.g, res.b)
+        case .subtract:
+            return (max(0, dr - sr), max(0, dg - sg), max(0, db - sb))
+        case .divide:
+            return (
+                sr <= 0.001 ? 1.0 : min(1.0, dr / sr),
+                sg <= 0.001 ? 1.0 : min(1.0, dg / sg),
+                sb <= 0.001 ? 1.0 : min(1.0, db / sb)
+            )
         }
     }
 

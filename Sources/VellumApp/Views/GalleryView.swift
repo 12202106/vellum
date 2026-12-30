@@ -105,7 +105,6 @@ struct GalleryView: View {
             }
             .navigationTitle("Vellum")
             .searchable(text: $searchText, prompt: L10n.t("搜索画作...", "Search artworks...", isZH: isZH))
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if galleryStore.isSelectionMode {
@@ -127,6 +126,12 @@ struct GalleryView: View {
                             galleryStore.selectedIds.removeAll()
                         }
                     } else {
+                        Button {
+                            let next: InterfaceAppearance = (studioStore.preferences.appearance == .light) ? .dark : .light
+                            studioStore.setAppearance(next)
+                        } label: {
+                            Image(systemName: studioStore.preferences.appearance == .light ? "moon.fill" : "sun.max.fill")
+                        }
                         Menu {
                             ForEach(GallerySortOrder.allCases, id: \.self) { order in
                                 Button {
@@ -199,7 +204,7 @@ struct GalleryView: View {
                 .foregroundColor(StudioTheme.accent.opacity(0.85))
             Text(L10n.t("画廊为空", "Your Gallery is Empty", isZH: isZH))
                 .font(.title2.bold())
-                .foregroundColor(.white)
+                .foregroundColor(StudioTheme.textPrimary)
             Text(L10n.t("点击右上角 + 创建新画布，或导入一张照片开始创作。", "Tap + to create a new canvas or import a photo to start painting.", isZH: isZH))
                 .font(.subheadline)
                 .foregroundColor(StudioTheme.textSecondary)
@@ -253,7 +258,7 @@ private struct ArtworkCard: View {
                         .overlay(
                             Image(systemName: "photo")
                                 .font(.largeTitle)
-                                .foregroundColor(.white.opacity(0.25))
+                                .foregroundColor(StudioTheme.textSecondary.opacity(0.45))
                         )
                 }
 
@@ -268,13 +273,13 @@ private struct ArtworkCard: View {
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isSelected ? StudioTheme.accent : Color.white.opacity(0.08), lineWidth: isSelected ? 2.5 : 1)
+                    .stroke(isSelected ? StudioTheme.accent : StudioTheme.subtleBorder, lineWidth: isSelected ? 2.5 : 1)
             )
 
             VStack(spacing: 2) {
                 Text(doc.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(StudioTheme.textPrimary)
                     .lineLimit(1)
                 Text("\(doc.spec.width) × \(doc.spec.height) px · \(doc.layerCount) \(L10n.t("层", "L", isZH: isZH))")
                     .font(.caption2)
@@ -314,7 +319,7 @@ private struct NewCanvasSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(isZH ? preset.nameZH : preset.nameEN)
-                                        .foregroundColor(.white)
+                                        .foregroundColor(StudioTheme.textPrimary)
                                     Text("\(preset.spec.width) × \(preset.spec.height) px · \(preset.spec.dpi) DPI · \(L10n.t("最多", "Max", isZH: isZH)) \(preset.spec.maxRecommendedLayers) \(L10n.t("图层", "Layers", isZH: isZH))")
                                         .font(.caption)
                                         .foregroundColor(StudioTheme.textSecondary)
@@ -356,7 +361,7 @@ private struct NewCanvasSheet: View {
                                 .fill(RGBAColor(hex: hex).swiftUIColor)
                                 .frame(width: 34, height: 34)
                                 .overlay(
-                                    Circle().stroke(bgHex == hex ? StudioTheme.accent : Color.white.opacity(0.25), lineWidth: bgHex == hex ? 3 : 1)
+                                    Circle().stroke(bgHex == hex ? StudioTheme.accent : StudioTheme.subtleBorder, lineWidth: bgHex == hex ? 3 : 1)
                                 )
                                 .onTapGesture { bgHex = hex }
                         }
@@ -388,7 +393,6 @@ private struct NewCanvasSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }
 #endif
